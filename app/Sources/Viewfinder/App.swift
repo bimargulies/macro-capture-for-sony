@@ -6,11 +6,13 @@ struct FrameViewRepresentable: NSViewRepresentable {
     let view: FrameView
     let quarterTurns: Int
     var cropGuide = false
+    var covered = false
     let hidden: Bool
     func makeNSView(context: Context) -> FrameView { view }
     func updateNSView(_ nsView: FrameView, context: Context) {
         nsView.quarterTurns = quarterTurns
         nsView.showCropGuide = cropGuide
+        nsView.covered = covered
         nsView.isHidden = hidden   // hidden views also drop their cursor rects
     }
 }
@@ -78,13 +80,17 @@ struct ControlsView: View {
                     Text("Raw files stay in a local temporary folder.").foregroundColor(.secondary)
                 }
                 Spacer()
+                if !model.exifToolAvailable {
+                    Text("ExifTool not found (needed to read capture times)").foregroundColor(.red)
+                }
+                DescriptionButton(model: model, settings: settings)
             }
 
             HStack(spacing: 12) {
                 HalfPressButton(model: model)
                 Button("Shutter") { model.shoot() }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!connected || model.awaitingCapture)
+                    .disabled(!connected || model.awaitingCapture || model.editingDescription)
                     .help("Full press (Return or ⌘↩). Presses half-way first if you are not already holding the half-press.")
                 Button { settings.rotation = (settings.rotation + 3) % 4 } label: { Image(systemName: "rotate.left") }
                     .keyboardShortcut("[", modifiers: .command)
@@ -120,15 +126,6 @@ struct ControlsView: View {
                         .help("Photos delivered into the stack, between its opening and closing markers.")
                 }
                 Spacer()
-            }
-
-            HStack {
-                Text("Description")
-                TextField("Saved with each photo in a sidecar .xmp file (capture mode)", text: $settings.photoDescription)
-                    .textFieldStyle(.roundedBorder)
-                if !model.exifToolAvailable {
-                    Text("ExifTool not found (needed to read capture times)").foregroundColor(.red)
-                }
             }
         }
         .padding(10)
@@ -225,7 +222,8 @@ struct ContentView: View {
     private var captureTab: some View {
         VStack(spacing: 0) {
             FrameViewRepresentable(view: model.frameView, quarterTurns: settings.rotation,
-                                   cropGuide: settings.showCropGuide, hidden: false)
+                                   cropGuide: settings.showCropGuide,
+                                   covered: model.editingDescription, hidden: false)
                 .frame(minWidth: 360, minHeight: 360)
                 .overlay(alignment: .topLeading) { if showClock { ClockOverlay() } }
                 .overlay {
@@ -246,6 +244,7 @@ struct ContentView: View {
                         Rectangle().strokeBorder(Color.green, lineWidth: 4).allowsHitTesting(false)
                     }
                 }
+                .overlay { if model.editingDescription { DescriptionEditor(model: model) } }
             Divider()
             ControlsView(model: model, settings: model.settings)
             Divider()
@@ -322,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         model.start()
+        installDescriptionKeys()
         installTabSwitch()
         installShutterKey()
 
@@ -347,6 +347,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// While the description editor is open, ⌘↩ is OK and Esc is Cancel. An event monitor, so that neither key
+    /// reaches the shutter or magnifier shortcuts. Plain Return and Tab go to the text.
+    private func installDescriptionKeys() {
+        let returnKeyCodes: Set<UInt16> = [36, 76], escapeKeyCode: UInt16 = 53
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.model.editingDescription,
+                  let window = event.window, window.title == ViewfinderApp.windowTitle, window.attachedSheet == nil
+            else { return event }
+            if let text = window.firstResponder as? NSTextView, text.hasMarkedText() { return event }
+            let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
+            if event.keyCode == escapeKeyCode && modifiers.isEmpty { self.model.finishDescription(save: false); return nil }
+            if returnKeyCodes.contains(event.keyCode) && modifiers == .command {
+                self.model.finishDescription(save: true)
+                return nil
+            }
+            return event
+        }
+    }
+
     /// Tab flips between Capture and Viewer in Exploring mode. An event monitor, because a focused text
     /// field would otherwise take the key to move focus.
     private func installTabSwitch() {
@@ -358,12 +377,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Return (or the keypad Enter) fires the shutter on the Capture tab, and on the Viewer tab in Exploring
-    /// mode. In the Description field it ends the editing instead, so typing a description cannot take a
-    /// photo; the next Return then fires.
+    /// mode. Not while the description editor is open, so typing a description cannot take a photo.
     private func installShutterKey() {
         let returnKeyCodes: Set<UInt16> = [36, 76]
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, returnKeyCodes.contains(event.keyCode),
+            guard let self, returnKeyCodes.contains(event.keyCode), !self.model.editingDescription,
                   event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]),  // ⌘↩ is the button's own shortcut
                   !self.model.showViewer || self.model.settings.mode == .exploring,  // the viewer too, when exploring
                   let window = event.window, window.title == ViewfinderApp.windowTitle, window.attachedSheet == nil
@@ -384,6 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard event.keyCode == tabKeyCode,
               event.modifierFlags.isDisjoint(with: [.shift, .control, .option, .command]),
               model.settings.mode == .exploring,
+              !model.editingDescription,
               !model.halfPressed,  // removing the capture tab would lose the half-press button's mouse-up
               let window = event.window, window.title == ViewfinderApp.windowTitle, window.attachedSheet == nil
         else { return false }
@@ -454,6 +473,7 @@ struct ViewerView: View {
                 } else if let p = viewer.problem {
                     Text(p).foregroundColor(.red).padding()
                 }
+                if model.editingDescription { DescriptionEditor(model: model) }
             }
             Divider()
             HStack(spacing: 12) {
@@ -463,7 +483,7 @@ struct ViewerView: View {
                 if settings.mode == .exploring {  // the same condition as the Return key on this tab
                     Button("Shutter") { model.shoot() }
                         .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(model.state != .connected || model.awaitingCapture)
+                        .disabled(model.state != .connected || model.awaitingCapture || model.editingDescription)
                         .help("Full press (Return or ⌘↩). Presses half-way first.")
                     Divider().frame(height: 16)
                 }
@@ -475,22 +495,19 @@ struct ViewerView: View {
                 Button("100%") { viewer.zoomer.actualSize() }.help("One photo pixel per screen pixel (double-click also toggles this)")
                 Divider().frame(height: 16)
                 Button("◀") { viewer.step(-1) }.keyboardShortcut(.leftArrow, modifiers: .command)
+                    .disabled(model.editingDescription)  // ⌘← and ⌘→ move the insertion point then
                 Button("▶") { viewer.step(1) }.keyboardShortcut(.rightArrow, modifiers: .command)
-                Button("Capture this photo") { model.captureSelected() }
-                    .keyboardShortcut("k", modifiers: .command)
-                    .disabled(viewer.selected == nil)
-                    .help("Copy this photo to the destination folder, with the description (⌘K). The explored copy stays here.")
-            }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            HStack {
-                Text("Description")
-                TextField("Saved with the photo when you capture it", text: $settings.photoDescription)
-                    .textFieldStyle(.roundedBorder)
+                    .disabled(model.editingDescription)
+                DescriptionButton(model: model, settings: settings)
                 if settings.destinationPath.isEmpty {
                     Text("No destination folder (Settings, ⌘,)").foregroundColor(.red)
                 }
+                Button("Capture this photo") { model.captureSelected() }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .disabled(viewer.selected == nil || model.editingDescription)
+                    .help("Copy this photo to the destination folder, with the description (⌘K). The explored copy stays here.")
             }
-            .padding(.horizontal, 10).padding(.bottom, 6)
+            .padding(.horizontal, 10).padding(.vertical, 6)
             Carousel(viewer: viewer)
         }
         .background(Color.black)

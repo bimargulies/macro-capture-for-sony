@@ -60,6 +60,16 @@ final class FrameView: NSView {
         }
     }
 
+    /// True while something covers the picture: the normal cursor comes back and the mouse marks nothing.
+    var covered = false {
+        didSet {
+            guard covered != oldValue else { return }
+            if covered { hover = nil }
+            updateMarkers()
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
     private let hoverLayer = CAShapeLayer()
     private let placedLayer = CAShapeLayer()
     private let cropLayer = CAShapeLayer()
@@ -96,7 +106,7 @@ final class FrameView: NSView {
     }()
 
     override func resetCursorRects() {
-        if !magnified { addCursorRect(bounds, cursor: FrameView.invisibleCursor) }
+        if !magnified && !covered { addCursorRect(bounds, cursor: FrameView.invisibleCursor) }
     }
 
     /// Size of the displayed picture in view points, and the fit scale (view points per image pixel).
@@ -181,6 +191,7 @@ final class FrameView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard !covered else { return }
         hover = convert(event.locationInWindow, from: nil)
         updateMarkers()
     }
@@ -188,6 +199,7 @@ final class FrameView: NSView {
     override func mouseExited(with event: NSEvent) { hover = nil; updateMarkers() }
 
     override func mouseDown(with event: NSEvent) {
+        guard !covered else { return }
         guard !magnified else { handleMagnifiedClick(event); return }
         let p = convert(event.locationInWindow, from: nil)
         let f = imagePoint(p)

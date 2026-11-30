@@ -43,6 +43,20 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
     @Published var showViewer = CommandLine.arguments.contains("--viewer")
     let viewer: ViewerModel
 
+    /// The text in the open description editor, or nil when it is closed. Copied to the settings only by OK.
+    @Published var descriptionDraft: String?
+    var editingDescription: Bool { descriptionDraft != nil }
+
+    func editDescription() {
+        if descriptionDraft == nil { descriptionDraft = settings.photoDescription }
+    }
+
+    /// Closes the description editor, keeping the text (OK) or dropping the changes (Cancel).
+    func finishDescription(save: Bool) {
+        if save, let text = descriptionDraft { settings.photoDescription = text }
+        descriptionDraft = nil
+    }
+
     /// Bottom-line exposure readout: shutter, aperture, ISO, manual meter ("MM -0.7", as the camera shows it), compensation.
     @Published var exposureLine = ""
 
