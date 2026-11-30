@@ -564,6 +564,15 @@ const unsigned CameraBridgePropMeteredManual = SCRSDK::CrDeviceProperty_MeteredM
     CrInt32 n = 0;
     SCRSDK::CrDeviceProperty *list = nullptr;
     SCRSDK::CrError err = SCRSDK::GetSelectDeviceProperties(_dev, static_cast<CrInt32>(std::size(codes)), codes, &list, &n);
+    if (err) {
+        // A camera without the meter property may reject the whole request: ask again without it (the last code).
+        if (list) {
+            SCRSDK::ReleaseDeviceProperties(_dev, list);
+            list = nullptr;
+        }
+        n = 0;
+        err = SCRSDK::GetSelectDeviceProperties(_dev, static_cast<CrInt32>(std::size(codes) - 1), codes, &list, &n);
+    }
     if (!err && list) {
         for (CrInt32 i = 0; i < n; i++) {
             // The meter value means something only while the camera says it can be read (camera software 4.00 on).
