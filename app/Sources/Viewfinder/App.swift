@@ -69,20 +69,17 @@ struct ControlsView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 220)
                 .labelsHidden()
-                .help("Exploring keeps raw files in a local temporary folder. Capture adds the description and delivers them to the destination folder.")
+                .help("Exploring keeps raw files in a local temporary folder. Capture adds the description and delivers them to the destination folder"
+                    + (settings.destinationPath.isEmpty ? "." : ": \(settings.destinationPath)"))
 
-                if settings.mode == .capture {
-                    Image(systemName: "folder")
-                    Text(settings.destinationPath.isEmpty ? "No destination folder (Settings, ⌘,)" : settings.destinationPath)
-                        .lineLimit(1).truncationMode(.head)
-                        .foregroundColor(settings.destinationPath.isEmpty ? .red : .secondary)
-                } else {
-                    Text("Raw files stay in a local temporary folder.").foregroundColor(.secondary)
+                if settings.mode == .capture && settings.destinationPath.isEmpty {
+                    Text("No destination folder (Settings, ⌘,)").foregroundColor(.red)
                 }
                 Spacer()
                 if !model.exifToolAvailable {
                     Text("ExifTool not found (needed to read capture times)").foregroundColor(.red)
                 }
+                WhiteBalanceControl(model: model)
                 DescriptionButton(model: model, settings: settings)
             }
 

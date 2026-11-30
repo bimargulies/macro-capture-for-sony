@@ -26,6 +26,19 @@ typedef NS_ENUM(NSInteger, CameraBridgeState) {
 - (void)cameraBridge:(CameraBridge *)bridge didDownloadFile:(NSString *)path;
 @end
 
+/// The camera's white balance as raw SDK values. The kelvin range is all 0 if the camera does not give one.
+@interface CameraBridgeWhiteBalance : NSObject
+@property(nonatomic) uint16_t mode;
+/// The modes the camera offers, in its order.
+@property(nonatomic, copy) NSArray<NSNumber *> *modes;
+@property(nonatomic) BOOL modeSettable;
+@property(nonatomic) uint16_t kelvin;
+@property(nonatomic) BOOL kelvinSettable;
+@property(nonatomic) uint16_t kelvinMin;
+@property(nonatomic) uint16_t kelvinMax;
+@property(nonatomic) uint16_t kelvinStep;
+@end
+
 @interface CameraBridge : NSObject
 
 @property(nonatomic, weak, nullable) id<CameraBridgeDelegate> delegate;
@@ -57,6 +70,15 @@ typedef NS_ENUM(NSInteger, CameraBridgeState) {
 /// shutter speed, ISO, exposure compensation, exposure program, metered-manual level. Properties the camera
 /// does not report are absent. Empty if not connected.
 - (NSDictionary<NSNumber *, NSNumber *> *)readExposure;
+
+/// The white balance, or nil if not connected or the camera does not report it.
+- (nullable CameraBridgeWhiteBalance *)readWhiteBalance;
+
+/// Sets the white balance mode. The camera takes a moment to report the new one.
+- (BOOL)setWhiteBalanceMode:(uint16_t)mode error:(NSError *_Nullable *_Nullable)error;
+
+/// Sets the color temperature. The camera accepts it only in Color Temp mode.
+- (BOOL)setColorTemperature:(uint16_t)kelvin error:(NSError *_Nullable *_Nullable)error;
 
 /// The magnifier ratio the camera is using right now (0 = off), or -1 if it could not be read.
 - (int)currentMagnifierRatio;

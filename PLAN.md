@@ -472,12 +472,14 @@ Retested 2026-11-24 for Sony support with `spike/cli/meterprobe` (read-only; bui
 
 Sony publishes a dated "Notifications" list on https://support.d-imaging.sony.co.jp/app/sdk/en/index.html (no mailing list or feed that we found; check it by hand). As of 2026-11-21 the newest release is v2.02.00 (2026-06-10), the one we use; its only change is ILCE-7RM6 support. The last release with an A7R V item was v1.13.00 (2024-10-16). The page says the camera needs the latest system software.
 
-## White balance (SDK, from the headers; not yet probed on the A7R V)
+## White balance
+
+The app offers every mode the camera lists (Auto, Flash and Color Temp first, then the camera's order), plus a kelvin field in Color Temp (user's decision, 2026-11-30; the first version offered only Auto, Flash and Color Temp). The control is disabled only when the camera says it accepts no change. On the A7R V (4.00, 2026-11-30): mode changes are accepted in every mode; kelvin is 2500-9900 in steps of 100, settable only in Color Temp, reported as 0 elsewhere (5500 in Custom 1-3); live view shows the changes. Tried on the camera by the user; choosing Custom 1-3 from the app is not confirmed.
+
+From the SDK docs:
 
 The SDK mirrors the camera: a mode plus a separate temperature.
 - `CrDeviceProperty_WhiteBalance`: enum `CrWhiteBalanceSetting`: AWB, Underwater Auto; presets Daylight, Shadow, Cloudy, Tungsten, Flash; Fluorescent (plain, warm white, cool white, day white, daylight); `ColorTemp`; Custom 1-3 and Custom.
-- `CrDeviceProperty_Colortemp`: kelvin, step 100 (step from `ColortempStep`); only meaningful when the mode is `ColorTemp`.
-- `CrDeviceProperty_WhiteBalanceTint` (+ `WhiteBalanceTintStep`): green-magenta shift.
+- `CrDeviceProperty_Colortemp`: kelvin, step 100 (step from the property's own range; `ColortempStep` is not listed for the A7R V); only meaningful when the mode is `ColorTemp`.
+- Fine-tuning on the A7R V is `ColorTuningAB` and `ColorTuningGM` (0.25 steps). `WhiteBalanceTint` and `WhiteBalanceTintStep` are not listed for it.
 - Video-oriented extras, probably not reported on the A7R V: `WhiteBalanceModeSetting` (automatic/manual), `WhiteBalanceSwitch` (preset/memory A/memory B), R/B gain, offsets.
-- The camera reports which modes and what temperature range it allows, so probe the A7R V before building a control.
-- Possible UI: a mode picker, plus a temperature field shown only for `ColorTemp`, plus tint.

@@ -1,6 +1,7 @@
 #import "CameraBridge.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdarg>
 #include <cstring>
@@ -128,6 +129,9 @@ public:
     void OnWarningExt(CrInt32u w, CrInt32 a, CrInt32 b, CrInt32 c) override { WallLog("SDK OnWarningExt 0x%x %d %d %d", w, a, b, c); }
 };
 }  // namespace
+
+@implementation CameraBridgeWhiteBalance
+@end
 
 @implementation CameraBridge {
     Callback _cb;  // the SDK keeps a raw pointer to this; it outlives ReleaseDevice (see teardown)
@@ -586,6 +590,75 @@ const unsigned CameraBridgePropMeteredManual = SCRSDK::CrDeviceProperty_MeteredM
         SCRSDK::ReleaseDeviceProperties(_dev, list);
     }
     return out;
+}
+
+- (nullable CameraBridgeWhiteBalance *)readWhiteBalance {
+    std::shared_lock<std::shared_mutex> lock(_devLock);
+    SCRSDK::CrDeviceProperty mode;
+    if (!_dev || !_connected || ![self getProperty:SCRSDK::CrDeviceProperty_WhiteBalance into:mode]) {
+        return nil;
+    }
+    CameraBridgeWhiteBalance *out = [CameraBridgeWhiteBalance new];
+    out.mode = static_cast<uint16_t>(mode.GetCurrentValue());
+    out.modeSettable = mode.IsSetEnableCurrentValue();
+    NSMutableArray<NSNumber *> *modes = [NSMutableArray array];
+    const CrInt8u *modeData = mode.GetSetValues();  // owned by `mode`, valid while it lives
+    CrInt32u modeBytes = mode.GetSetValueSize();
+    if (!modeData || modeBytes < sizeof(uint16_t)) {
+        modeData = mode.GetValues();
+        modeBytes = mode.GetValueSize();
+    }
+    for (size_t i = 0; modeData && i + sizeof(uint16_t) <= modeBytes; i += sizeof(uint16_t)) {
+        uint16_t v = 0;
+        memcpy(&v, modeData + i, sizeof v);
+        if (![modes containsObject:@(v)]) {
+            [modes addObject:@(v)];
+        }
+    }
+    out.modes = modes;
+    SCRSDK::CrDeviceProperty temp;
+    if ([self getProperty:SCRSDK::CrDeviceProperty_Colortemp into:temp]) {
+        out.kelvin = static_cast<uint16_t>(temp.GetCurrentValue());
+        out.kelvinSettable = temp.IsSetEnableCurrentValue();
+        std::array<uint16_t, 3> range {};  // min, max, step
+        // The SDK owns both buffers, valid while `temp` lives.
+        const CrInt8u *data = temp.GetSetValues();
+        CrInt32u bytes = temp.GetSetValueSize();
+        if (!data || bytes < sizeof range) {
+            data = temp.GetValues();
+            bytes = temp.GetValueSize();
+        }
+        if (data && bytes >= sizeof range && (temp.GetValueType() & SCRSDK::CrDataType_RangeBit)) {
+            memcpy(range.data(), data, sizeof range);
+        }
+        out.kelvinMin = range[0];
+        out.kelvinMax = range[1];
+        out.kelvinStep = range[2];
+    }
+    return out;
+}
+
+- (BOOL)setWhiteBalanceMode:(uint16_t)mode error:(NSError **)outError {
+    return [self setWhiteBalanceProperty:SCRSDK::CrDeviceProperty_WhiteBalance value:mode error:outError];
+}
+
+- (BOOL)setColorTemperature:(uint16_t)kelvin error:(NSError **)outError {
+    return [self setWhiteBalanceProperty:SCRSDK::CrDeviceProperty_Colortemp value:kelvin error:outError];
+}
+
+- (BOOL)setWhiteBalanceProperty:(CrInt32u)code value:(uint16_t)value error:(NSError **)outError {
+    std::shared_lock<std::shared_mutex> lock(_devLock);
+    NSString *problem = nil;
+    if (!_dev || !_connected) {
+        problem = @"Camera not connected";
+    } else if (SCRSDK::CrError e = [self setProperty:code value:value]) {
+        problem = [NSString stringWithFormat:@"White balance change failed (0x%x)", e];
+        WallLog("%s", problem.UTF8String);
+    }
+    if (problem && outError) {
+        *outError = MakeError(problem);
+    }
+    return problem == nil;
 }
 
 - (int)currentMagnifierRatio {

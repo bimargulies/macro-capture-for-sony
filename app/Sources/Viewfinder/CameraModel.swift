@@ -60,6 +60,11 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
     /// Bottom-line exposure readout: shutter, aperture, ISO, manual meter ("MM -0.7", as the camera shows it), compensation.
     @Published var exposureLine = ""
 
+    /// The camera's white balance; nil when not connected or not reported.
+    @Published var whiteBalance: WhiteBalance?
+    /// What the user just set, shown until the camera reports it or the time runs out. Main thread only.
+    private var whiteBalanceWanted: (mode: UInt16, kelvin: Int?, until: Date)?
+
     // Focus magnifier. Ratio 0 = off, else tenths of a power (47 = x4.7).
     @Published var magnifierRatios: [UInt32] = []
     @Published var magnifierRatio: UInt32 = 0
@@ -335,6 +340,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
 
     private let exposureQueue = DispatchQueue(label: "camera.exposure")
     private var exposureLogged = false
+    private var whiteBalanceLogged: WhiteBalance?  // exposureQueue only
 
     /// Reads the exposure settings twice a second while connected.
     private func startExposureWatch() {
@@ -347,9 +353,25 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
                     print("exposure raw: " + raw.map { String(format: "0x%x=0x%llx", $0.key.uint32Value, $0.value.uint64Value) }.sorted().joined(separator: " "))
                 }
                 let line = Self.format(raw)
-                DispatchQueue.main.async { if self.exposureLine != line { self.exposureLine = line } }
+                let wb = self.bridge.readWhiteBalance().map {
+                    WhiteBalance(mode: $0.mode, modes: $0.modes.map(\.uint16Value), modeSettable: $0.modeSettable,
+                                 kelvin: Int($0.kelvin), kelvinSettable: $0.kelvinSettable,
+                                 kelvinMin: Int($0.kelvinMin), kelvinMax: Int($0.kelvinMax), kelvinStep: Int($0.kelvinStep))
+                }
+                if let wb, wb != self.whiteBalanceLogged {
+                    self.whiteBalanceLogged = wb
+                    print("white balance: \(wb)")
+                }
+                DispatchQueue.main.async {
+                    if self.exposureLine != line { self.exposureLine = line }
+                    self.showWhiteBalance(wb)
+                }
             } else {
-                DispatchQueue.main.async { if !self.exposureLine.isEmpty { self.exposureLine = "" } }
+                DispatchQueue.main.async {
+                    if !self.exposureLine.isEmpty { self.exposureLine = "" }
+                    self.whiteBalanceWanted = nil
+                    self.showWhiteBalance(nil)
+                }
             }
             self.startExposureWatch()
         }
@@ -368,6 +390,47 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         }
         if let v = val(CameraBridgePropExposureBias) { parts.append("comp " + ExposureText.ev(v)) }
         return parts.joined(separator: "   ")
+    }
+
+    // MARK: White balance
+
+    private func showWhiteBalance(_ reported: WhiteBalance?) {
+        if let wanted = whiteBalanceWanted, let reported, Date() < wanted.until {
+            let arrived = reported.mode == wanted.mode && (wanted.kelvin == nil || reported.kelvin == wanted.kelvin)
+            if !arrived { return }  // the camera has not caught up yet
+        }
+        whiteBalanceWanted = nil
+        if whiteBalance != reported { whiteBalance = reported }
+    }
+
+    func setWhiteBalance(mode: UInt16) {
+        guard state == .connected, var wb = whiteBalance, wb.modeSettable, mode != wb.mode else { return }
+        wb.mode = mode
+        sendWhiteBalance(wb, kelvin: nil) {
+            try self.bridge.setWhiteBalanceMode(mode)
+        }
+    }
+
+    func setWhiteBalance(kelvin: Int) {
+        guard state == .connected, var wb = whiteBalance, wb.canChangeKelvin, let value = UInt16(exactly: kelvin) else { return }
+        wb.kelvin = kelvin
+        sendWhiteBalance(wb, kelvin: kelvin) {
+            try self.bridge.setColorTemperature(value)
+        }
+    }
+
+    /// Shows the new setting at once, then sends it. On failure the next read shows what the camera really has.
+    private func sendWhiteBalance(_ new: WhiteBalance, kelvin: Int?, send: @escaping () throws -> Void) {
+        whiteBalance = new
+        whiteBalanceWanted = (new.mode, kelvin, Date().addingTimeInterval(2))
+        exposureQueue.async {
+            do { try send() } catch {
+                DispatchQueue.main.async {
+                    self.whiteBalanceWanted = nil
+                    self.lastMessage = error.localizedDescription
+                }
+            }
+        }
     }
 
     // MARK: Shutter
