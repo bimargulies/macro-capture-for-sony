@@ -191,6 +191,21 @@ Implemented (`app/Sources/Viewfinder/GPhotoBackend.swift`) and passing `--autote
 - Not supported: the focus magnifier (the Magnifier control stays disabled). RAW+JPEG is untested: the second file of a pair probably arrives as a file-added event and the JPEG would be refused as not raw, so shoot RAW only.
 - Packaging: `bundle.sh` copies `ptp2.so` and `usb1.so` into `Resources/libgphoto2` (the app sets `CAMLIBS`/`IOLIBS` to them) and every Homebrew library they need into `Frameworks`, rewritten to `@rpath`. libgphoto2 is LGPL, dynamically linked.
 
+## Next: correcting the A7 III's infrared cast (planned 2026-12-02)
+
+The A7 III is converted to infrared, and its photos and live view have a strong pink/red cast. The user has no IR-cut filter for the macro lens and will not shoot in infrared light. A screw-on IR-cut ("hot mirror") filter in the lens's thread size is the simplest full fix; the user may buy one. Until then, the plan, to pick up on the Mac in the room with the macro lighting:
+
+1. Find out the conversion type. Full spectrum (clear glass) can be corrected; an IR-pass filter (590/665/720 nm) has thrown the visible colours away, and nothing below can bring them back.
+2. Note the light sources. White LEDs give off almost no infrared, while halogen, flash and daylight give off a lot, so the lighting decides how big the correction is.
+3. Under that lighting, shoot a colour chart (e.g. Calibrite ColorChecker Passport) with the A7 III, tethered through the app.
+4. Build a camera profile (.dcp) from it (Calibrite's software or Adobe DNG Profile Editor), and find the white balance from the chart's grey patch. Camera Raw's temperature and tint sliders alone usually cannot reach far enough for a converted camera.
+5. Possible app features, once the profile exists:
+   - Per-camera Camera Raw settings in the sidecar (profile name, white balance), so photos from the A7 III open corrected in Bridge and Photoshop. The ARW is never touched. Check first that `../import-sony-raw-photos` keeps these extra sidecar fields.
+   - A colour correction on the live view only, so composing is not done in pink.
+   - No code needed: a custom white balance set on the camera from a grey card (the WB menu offers Custom 1-3) fixes live view and the camera's own JPEG preview, but Camera Raw ignores it once a custom profile is chosen.
+
+Some dyes, plants and fabrics reflect infrared strongly and will stay a little off with any software fix; only a filter cures that.
+
 ## Later (out of scope for now)
 
 Camera settings control, shutter release, image transfer, tethered capture workflow.
