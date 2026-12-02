@@ -177,6 +177,20 @@ The GitHub repo is now `bimargulies/macro-capture-for-sony` (renamed 2026-11-23;
 3. Delete `app/.build` and `spike/cli/build`, which contain absolute paths, then rebuild with `app/bundle.sh`.
 4. Claude Code keys its history and memory by folder path, so the new folder starts a fresh project.
 
+## Second backend: libgphoto2, for the A7 III (2026-12-02)
+
+The user's other body is an A7 III (ILCE-7M3), converted to infrared. The SDK cannot drive it: `EnumCameraObjects` finds nothing, and connecting by USB serial while posing as an A7R IV or A7R V times out in Remote mode (`Connect_TimeOut`). The SDK's model list starts at the A7R IV, so no older SDK release is likely to help. libgphoto2 2.5.34 drives it over USB in PC Remote mode ("Sony Alpha-A7 III (PC Control)").
+
+Implemented (`app/Sources/Viewfinder/GPhotoBackend.swift`) and passing `--autotest` on the A7 III:
+
+- Choice: the backend is picked at each connect from the Sony product names on USB (`CameraBackendKind.choose`). Only one camera is ever plugged in at a time.
+- Threading: libgphoto2 is not thread-safe per camera, so one worker thread owns it. Commands run between live-view frames; settings are re-read every 0.5 s and events polled every 0.25 s.
+- Live view: `gp_camera_capture_preview`, 1024x576 JPEG at about 30 fps (the A7R V's SDK frames are larger). Five seconds of failing frames count as a disconnect.
+- Settings: the raw PTP properties (`/main/other/5007` F-number, `d20d` shutter, `d21e` ISO, `5010` compensation, `500e` program, `5005` white balance, `d20f` color temperature) use the same encodings as the SDK, except white balance codes, which are mapped. White balance and color temperature set correctly (checked with the gphoto2 CLI). There is no metered-manual level.
+- Shooting: half-press is the `autofocus` toggle (S1). A full press is `gp_camera_capture`, which returns once the photo is taken (then "captured" is reported), and the download follows on the worker into staging as `SHOT_<camera name>`, hidden while partial. Shots taken with the camera's own button arrive as file-added events and are downloaded the same way. About 7 s from press to file for a 25 MB ARW from the CLI.
+- Not supported: the focus magnifier (the Magnifier control stays disabled). RAW+JPEG is untested: the second file of a pair probably arrives as a file-added event and the JPEG would be refused as not raw, so shoot RAW only.
+- Packaging: `bundle.sh` copies `ptp2.so` and `usb1.so` into `Resources/libgphoto2` (the app sets `CAMLIBS`/`IOLIBS` to them) and every Homebrew library they need into `Frameworks`, rewritten to `@rpath`. libgphoto2 is LGPL, dynamically linked.
+
 ## Later (out of scope for now)
 
 Camera settings control, shutter release, image transfer, tethered capture workflow.

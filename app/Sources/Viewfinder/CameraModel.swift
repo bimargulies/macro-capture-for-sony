@@ -22,7 +22,7 @@ private struct PendingShot {
 }
 
 /// Owns the camera connection, the shooting controls and the delivery of photos.
-final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
+final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     @Published var status = "Connecting…"
     @Published var state: CameraBridgeState = .reconnecting  // shown as "not live" until first connect
     @Published var statsLine = ""
@@ -84,7 +84,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
 
     let settings: AppSettings
     let frameView = FrameView(frame: .zero)
-    private let bridge = CameraBridge()
+    private let bridge: CameraBackend = AutoCameraBackend()
     private let exiftool = ExifTool.locate()
     private let pipeline: DeliveryPipeline
 
@@ -284,7 +284,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
     /// Double-click on the viewfinder: magnify there at ×4.7.
     private func magnifyForDoubleClick(at point: CGPoint) {
         guard let ratio = closestMagnifierRatio(to: Self.lowMagnifierPower) else {
-            lastMessage = "The magnifier is not available yet."
+            lastMessage = bridge.supportsMagnifier ? "The magnifier is not available yet." : "This camera's focus magnifier cannot be used from here."
             return
         }
         setMagnifier(ratio: ratio, center: point)
@@ -316,8 +316,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         // empty; retry for a few seconds.
         magQueue.async {
             var ratios: [UInt32] = []
-            for attempt in 0..<15 {
-                ratios = self.bridge.magnifierRatios().map { $0.uint32Value }
+            for attempt in 0..<(self.bridge.supportsMagnifier ? 15 : 0) {
+                ratios = self.bridge.magnifierRatios()
                 if !ratios.isEmpty { break }
                 Log.note("magnifier ratios not available yet (attempt \(attempt + 1))")
                 Thread.sleep(forTimeInterval: 1)
@@ -367,14 +367,10 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
                 let raw = self.bridge.readExposure()
                 if !self.exposureLogged && !raw.isEmpty {
                     self.exposureLogged = true
-                    Log.note("exposure raw: " + raw.map { String(format: "0x%x=0x%llx", $0.key.uint32Value, $0.value.uint64Value) }.sorted().joined(separator: " "))
+                    Log.note("exposure raw: " + raw.map { String(format: "0x%x=0x%llx", $0.key, $0.value) }.sorted().joined(separator: " "))
                 }
                 let line = Self.format(raw)
-                let wb = self.bridge.readWhiteBalance().map {
-                    WhiteBalance(mode: $0.mode, modes: $0.modes.map(\.uint16Value), modeSettable: $0.modeSettable,
-                                 kelvin: Int($0.kelvin), kelvinSettable: $0.kelvinSettable,
-                                 kelvinMin: Int($0.kelvinMin), kelvinMax: Int($0.kelvinMax), kelvinStep: Int($0.kelvinStep))
-                }
+                let wb = self.bridge.readWhiteBalance()
                 if let wb, wb != self.whiteBalanceLogged {
                     self.whiteBalanceLogged = wb
                     Log.note("white balance: \(wb)")
@@ -394,8 +390,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         }
     }
 
-    private static func format(_ raw: [NSNumber: NSNumber]) -> String {
-        func val(_ code: UInt32) -> UInt64? { raw[NSNumber(value: code)]?.uint64Value }
+    private static func format(_ raw: [UInt32: UInt64]) -> String {
+        func val(_ code: UInt32) -> UInt64? { raw[code] }
         var parts: [String] = []
         if let v = val(CameraBridgePropShutterSpeed), let t = ExposureText.shutter(v) { parts.append(t) }
         if let v = val(CameraBridgePropFNumber), let t = ExposureText.aperture(v) { parts.append(t) }
@@ -602,13 +598,13 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         }
     }
 
-    // MARK: CameraBridgeDelegate (SDK thread)
+    // MARK: CameraBackendDelegate (camera thread)
 
-    func cameraBridge(_ bridge: CameraBridge, didReceiveFrame jpeg: Data, arrivalNanos: UInt64) {
+    func cameraBackend(_ bridge: CameraBackend, didReceiveFrame jpeg: Data, arrivalNanos: UInt64) {
         frameView.submit(jpeg: jpeg, arrivalNanos: arrivalNanos)
     }
 
-    func cameraBridge(_ bridge: CameraBridge, didChange newState: CameraBridgeState, message: String) {
+    func cameraBackend(_ bridge: CameraBackend, didChange newState: CameraBridgeState, message: String) {
         Log.note("STATE: \(newState.rawValue) \(message)")
         let text = newState == .connected ? "Connected: \(bridge.modelName ?? "camera")" : message
         setStatus(text, newState)
@@ -628,7 +624,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         }
     }
 
-    func cameraBridgeDidCapture(_ bridge: CameraBridge) {
+    func cameraBackendDidCapture(_ bridge: CameraBackend) {
         Log.file.write("capture signal")
         DispatchQueue.main.async {
             if let i = self.pending.firstIndex(where: { !$0.captured }) {
@@ -645,7 +641,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         }
     }
 
-    func cameraBridge(_ bridge: CameraBridge, didDownloadFile path: String) {
+    func cameraBackend(_ bridge: CameraBackend, didDownloadFile path: String) {
         DispatchQueue.main.async { self.handleDownload(URL(fileURLWithPath: path)) }
     }
 

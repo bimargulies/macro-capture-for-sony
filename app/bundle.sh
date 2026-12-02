@@ -45,8 +45,42 @@ echo "bundled ExifTool $EXIF_VER"
 chmod -R u+w "$APP"   # Homebrew's ExifTool files are read-only, and xattr and codesign need to write
 xattr -cr "$APP"   # drop quarantine from the SDK copies
 install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Viewfinder"
+
+# libgphoto2 (LGPL), for Sony bodies the SDK does not support. Only the PTP camera driver and the USB port driver
+# are needed; the app points libgphoto2 at them (CAMLIBS, IOLIBS). Every Homebrew library they pull in is copied
+# into Frameworks and referenced through @rpath.
+GP="$(brew --prefix libgphoto2)"
+GPRES="$APP/Contents/Resources/libgphoto2"
+mkdir -p "$GPRES/camlibs" "$GPRES/iolibs"
+cp "$GP"/lib/libgphoto2/*/ptp2.so "$GPRES/camlibs/"
+cp "$GP"/lib/libgphoto2_port/*/usb1.so "$GPRES/iolibs/"
+chmod u+w "$GPRES"/*/*.so
+# Rewrites one binary's Homebrew references to @rpath, copying each library into Frameworks (once, recursively).
+bundle_deps() {
+    otool -L "$1" | tail -n +2 | awk '{print $1}' | grep '^/opt/homebrew/' | while read -r dep; do
+        name="$(basename "$dep")"
+        [ "$name" = "$(basename "$1")" ] && continue   # a library's own id
+        install_name_tool -change "$dep" "@rpath/$name" "$1" 2>/dev/null
+        if [ ! -f "$APP/Contents/Frameworks/$name" ]; then
+            cp "$dep" "$APP/Contents/Frameworks/$name"
+            chmod u+w "$APP/Contents/Frameworks/$name"
+            install_name_tool -id "@rpath/$name" "$APP/Contents/Frameworks/$name" 2>/dev/null
+            install_name_tool -add_rpath @loader_path "$APP/Contents/Frameworks/$name" 2>/dev/null || true
+            bundle_deps "$APP/Contents/Frameworks/$name"
+        fi
+    done
+}
+bundle_deps "$APP/Contents/MacOS/Viewfinder"
+for so in "$GPRES"/*/*.so; do
+    install_name_tool -add_rpath @loader_path/../../../Frameworks "$so" 2>/dev/null
+    bundle_deps "$so"
+done
+if otool -L "$APP/Contents/MacOS/Viewfinder" "$APP"/Contents/Frameworks/*.dylib "$GPRES"/*/*.so | grep -q '^\s*/opt/homebrew/'; then
+    echo "a bundled binary still points into Homebrew" >&2; exit 1
+fi
+
 # Sign inside-out: libraries first, then the app.
-for f in "$APP"/Contents/Frameworks/CrAdapter/*.dylib "$APP"/Contents/Frameworks/*.dylib; do
+for f in "$APP"/Contents/Frameworks/CrAdapter/*.dylib "$APP"/Contents/Frameworks/*.dylib "$GPRES"/*/*.so; do
     codesign --force --options runtime --sign "$SIGN_ID" "$f"
 done
 codesign --force --options runtime --entitlements Resources/Viewfinder.entitlements --sign "$SIGN_ID" "$APP"

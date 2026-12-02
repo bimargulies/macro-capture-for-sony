@@ -24,6 +24,13 @@ let package = Package(
                 ]),
             ]
         ),
+        // libgphoto2 (Homebrew), for Sony bodies the SDK does not support (e.g. the A7 III).
+        .systemLibrary(
+            name: "CGPhoto2",
+            path: "Sources/CGPhoto2",
+            pkgConfig: "libgphoto2",
+            providers: [.brew(["libgphoto2"])]
+        ),
         // Pure Swift (no camera, no UI): marker ARW writer, ExifTool wrapper, delivery pipeline.
         .target(
             name: "CaptureCore",
@@ -31,7 +38,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Viewfinder",
-            dependencies: ["CCameraShim", "CaptureCore"],
+            dependencies: ["CCameraShim", "CGPhoto2", "CaptureCore"],
             path: "Sources/Viewfinder"
         ),
         .testTarget(

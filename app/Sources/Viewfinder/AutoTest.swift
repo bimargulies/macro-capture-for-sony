@@ -48,13 +48,17 @@ extension CameraModel {
             }
 
             guard await shootChecked("shot 1 (capture, clock learning)") else { return finish(false) }
-            guard await waitFor("shot 1 delivery", { self.shotsInFlight == 0 && deliveredCount() > lastCount }) else { return finish(false) }
+            // Done when its ARW and sidecar are there and its camera time is known (the opening marker is stamped after it).
+            guard await waitFor("shot 1 delivery", {
+                self.shotsInFlight == 0 && deliveredCount() >= lastCount + 2 && self.settings.lastCameraTime != nil
+            }) else { return finish(false) }
             lastCount = deliveredCount()
             log("shot 1 delivered: \(lastMessage); last camera time: \(settings.lastCameraTime?.exifDateTime ?? "none")")
 
             log("open stack")
             toggleStack()
-            guard await waitFor("opening marker", { deliveredCount() > lastCount }) else { return finish(false) }
+            guard stackOpen else { log("STACK DID NOT OPEN: \(errorMessage ?? "no error shown")"); return finish(false) }
+            guard await waitFor("opening marker", { deliveredCount() >= lastCount + 2 }) else { return finish(false) }
             lastCount = deliveredCount()
             log("\(lastMessage)")
 
@@ -65,7 +69,11 @@ extension CameraModel {
             guard await shootChecked("shot 3") else { return finish(false) }
             log("close stack requested while \(shotsInFlight) photo(s) in flight (marker must wait)")
             toggleStack()
-            guard await waitFor("two photos and the closing marker", timeout: 120, { deliveredCount() >= lastCount + 5 && self.shotsInFlight == 0 }) else { return finish(false) }
+            guard !stackOpen else { log("STACK DID NOT CLOSE: \(errorMessage ?? "no error shown")"); return finish(false) }
+            // Each photo and marker is an ARW plus its sidecar.
+            guard await waitFor("two photos and the closing marker", timeout: 120, {
+                deliveredCount() >= lastCount + 6 && self.shotsInFlight == 0
+            }) else { return finish(false) }
             lastCount = deliveredCount()
             log("stack delivered: \(lastMessage)")
 
