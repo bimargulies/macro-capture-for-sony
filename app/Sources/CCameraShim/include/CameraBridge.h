@@ -6,6 +6,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class CameraBridge;
 
+/// Receives each line the shim logs (it also goes to stderr), on whatever thread logged it.
+typedef void (*CameraBridgeLogFunction)(const char *_Nonnull line);
+/// Sets (or, with NULL, clears) the function that receives the shim's log lines.
+FOUNDATION_EXTERN void CameraBridgeSetLogFunction(CameraBridgeLogFunction _Nullable function);
+
 typedef NS_ENUM(NSInteger, CameraBridgeState) {
     CameraBridgeStateConnected,
     /// The SDK lost the camera (e.g. powered off) and is trying to reconnect by itself.

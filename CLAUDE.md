@@ -21,6 +21,7 @@ See [PLAN.md](PLAN.md) for the plan, open items, and the full background and rat
 - Unit tests (no camera needed): `cd app && swift test` (needs ExifTool installed for some tests).
 - Build the signed app: `cd app && ./bundle.sh` (signs with the "Capture Dev" keychain identity when present, else ad hoc; a stable identity keeps Little Snitch rules valid across rebuilds) (needs `brew install exiftool` so it can be bundled).
 - Restart the app: `pkill -x Viewfinder` (SIGTERM is handled, so it disconnects cleanly), wait for it to exit, then `open "app/build/Macro Capture for Sony.app"`. After every change that rebuilds the bundle, always offer to restart the app.
+- Diagnosing a crash or misbehaviour: read `~/Library/Logs/Macro Capture for Sony/app.log` (and `app.1.log`): app and shim events, one timestamped line each, with a "launched" line per run and an "exiting cleanly" line on a clean quit. macOS crash reports are copied at launch into `crashes/` beside it and summarised in the log.
 - Hardware test (camera on, Adobe Bridge quit, manual focus, 3 real shots into a scratch folder): `app/build/Macro\ Capture\ for\ Sony.app/Contents/MacOS/Viewfinder --autotest <folder>`.
 
 ## Linting

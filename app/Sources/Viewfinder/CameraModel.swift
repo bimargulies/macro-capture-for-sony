@@ -35,8 +35,14 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
     @Published var stackOpen = false
     /// Photos delivered between the current (or last) stack's opening and closing markers; nil before the first stack.
     @Published var stackCount: Int?
-    @Published var lastMessage = ""
-    @Published var errorMessage: String?
+    @Published var lastMessage = "" {
+        didSet { if !lastMessage.isEmpty && lastMessage != oldValue { Log.file.write("note: " + lastMessage) } }
+    }
+    @Published var errorMessage: String? {
+        didSet { if let errorMessage, errorMessage != oldValue { Log.file.write("error: " + errorMessage) } }
+    }
+    /// Crash reports from earlier runs, copied out of macOS's folders at launch; shown until dismissed.
+    @Published var collectedCrashReports: [URL] = []
     @Published var lastDelivered: URL?
 
     /// Which tab is showing: the live viewfinder (false) or the viewer of exploring photos (true).
@@ -155,7 +161,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         frameView.onDisplayed = { [weak self] latency, decode, size in self?.record(latency, decode, size) }
         try? FileManager.default.createDirectory(at: AppFolders.staging, withIntermediateDirectories: true)
         viewer.reload()
-        if exiftool == nil { print("WARNING: ExifTool not found; camera capture times cannot be read (stack markers need them).") }
+        if exiftool == nil { Log.note("WARNING: ExifTool not found; camera capture times cannot be read (stack markers need them).") }
     }
 
     var exifToolAvailable: Bool { exiftool != nil }
@@ -163,6 +169,12 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
     // MARK: Connection
 
     func start() {
+        if !usesIsolatedDefaults {  // an autotest leaves new crash reports for the next real run to show
+            DispatchQueue.global(qos: .utility).async {
+                let copied = Log.collectCrashReports()
+                if !copied.isEmpty { DispatchQueue.main.async { self.collectedCrashReports = copied } }
+            }
+        }
         recoverStagedPhotos()  // lists the folder first, so a new download cannot be mistaken for a leftover
         ctl.async { self.connectLoop() }
         startMagnifierWatch()
@@ -211,7 +223,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
                 return  // the Connected state arrives via the delegate
             } catch {
                 let msg = error.localizedDescription
-                print("CONNECT FAILED: \(msg)")
+                Log.note("CONNECT FAILED: \(msg)")
                 setStatus("\(msg) Retrying in 5 s…", .disconnected)
                 Thread.sleep(forTimeInterval: 5)
             }
@@ -229,10 +241,12 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
 
     /// Must run before the process exits so the camera releases its session.
     func shutdown() {
+        Log.note("quitting")
         wantConnected = false
         if magnifierRatio != 0 { magQueue.sync { try? self.bridge.setMagnifierRatio(0, x: 320, y: 240) } }
         ctl.sync { self.bridge.disconnect(); self.bridge.releaseSDK() }
         printSummary()
+        Log.note("—— disconnected, exiting cleanly")
     }
 
     // MARK: Magnifier
@@ -245,6 +259,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
             magnifierCenter = CGPoint(x: min(max(center.x, 0), 1), y: min(max(center.y, 0), 1))
         }
         if ratio != 0 { preferredRatio = ratio }
+        if ratio != magnifierRatio { Log.file.write("magnifier: \(ratio == 0 ? "off" : String(format: "x%.1f", Double(ratio) / 10))") }
         magnifierRatio = ratio
         frameView.magnified = ratio != 0
         let x = Int((magnifierCenter.x * 639).rounded()), y = Int((magnifierCenter.y * 479).rounded())
@@ -302,10 +317,10 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
             for attempt in 0..<15 {
                 ratios = self.bridge.magnifierRatios().map { $0.uint32Value }
                 if !ratios.isEmpty { break }
-                print("magnifier ratios not available yet (attempt \(attempt + 1))")
+                Log.note("magnifier ratios not available yet (attempt \(attempt + 1))")
                 Thread.sleep(forTimeInterval: 1)
             }
-            print("magnifier ratios: \(ratios)")
+            Log.note("magnifier ratios: \(ratios)")
             DispatchQueue.main.async {
                 self.magnifierRatios = ratios
                 if !ratios.contains(self.preferredRatio) { self.preferredRatio = ratios.first ?? 0 }
@@ -328,7 +343,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
                     guard actual >= 0, UInt32(actual) != desired else { return }
                     self.magLock.lock(); let newer = self.magWanted != nil; self.magLock.unlock()
                     if newer { return }  // the user just changed it; do not fight that
-                    print("magnifier: camera at \(actual), wanted \(desired); restoring")
+                    Log.note("magnifier: camera at \(actual), wanted \(desired); restoring")
                     try? self.bridge.setMagnifierRatio(desired, x: Int32((c.x * 639).rounded()), y: Int32((c.y * 479).rounded()))
                 }
             }
@@ -350,7 +365,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
                 let raw = self.bridge.readExposure()
                 if !self.exposureLogged && !raw.isEmpty {
                     self.exposureLogged = true
-                    print("exposure raw: " + raw.map { String(format: "0x%x=0x%llx", $0.key.uint32Value, $0.value.uint64Value) }.sorted().joined(separator: " "))
+                    Log.note("exposure raw: " + raw.map { String(format: "0x%x=0x%llx", $0.key.uint32Value, $0.value.uint64Value) }.sorted().joined(separator: " "))
                 }
                 let line = Self.format(raw)
                 let wb = self.bridge.readWhiteBalance().map {
@@ -360,7 +375,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
                 }
                 if let wb, wb != self.whiteBalanceLogged {
                     self.whiteBalanceLogged = wb
-                    print("white balance: \(wb)")
+                    Log.note("white balance: \(wb)")
                 }
                 DispatchQueue.main.async {
                     if self.exposureLine != line { self.exposureLine = line }
@@ -462,6 +477,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         let ctx = ShotContext(mode: settings.mode, destination: settings.destinationURL,
                               description: settings.photoDescription, macTime: .local())
         let shot = PendingShot(context: ctx)
+        Log.file.write("shutter pressed (\(ctx.mode.rawValue)\(halfPressed ? ", half-press held" : ""))")
         pending.append(shot)
         updatePendingState()
         let alreadyHeld = halfPressed
@@ -588,7 +604,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
     }
 
     func cameraBridge(_ bridge: CameraBridge, didChange newState: CameraBridgeState, message: String) {
-        print("STATE: \(newState.rawValue) \(message)")
+        Log.note("STATE: \(newState.rawValue) \(message)")
         let text = newState == .connected ? "Connected: \(bridge.modelName ?? "camera")" : message
         setStatus(text, newState)
         if newState == .connected {
@@ -608,6 +624,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
     }
 
     func cameraBridgeDidCapture(_ bridge: CameraBridge) {
+        Log.file.write("capture signal")
         DispatchQueue.main.async {
             if let i = self.pending.firstIndex(where: { !$0.captured }) {
                 self.pending[i].captured = true
@@ -747,10 +764,10 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
     }
 
     private func printSummary() {
-        guard !allLatencies.isEmpty else { print("SUMMARY: no frames displayed"); return }
+        guard !allLatencies.isEmpty else { Log.note("SUMMARY: no frames displayed"); return }
         let s = allLatencies.sorted()
         func p(_ q: Double) -> Double { s[min(s.count - 1, Int(q * Double(s.count)))] }
-        print(String(format: "SUMMARY: %d frames shown, fetch→screen median %.1f ms, p95 %.1f ms, max %.1f ms, dropped %d",
+        Log.note(String(format: "SUMMARY: %d frames shown, fetch→screen median %.1f ms, p95 %.1f ms, max %.1f ms, dropped %d",
                      totalFrames, p(0.5), p(0.95), s.last!, frameView.droppedFrames))
     }
 }

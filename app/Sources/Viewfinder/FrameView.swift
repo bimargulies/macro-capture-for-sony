@@ -192,8 +192,23 @@ final class FrameView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         guard !covered else { return }
+        // Over something drawn on top of the picture (the status popup and its buttons): a normal pointer, no corners.
+        if overlayUnderMouse(event) {
+            if hover != nil { hover = nil; updateMarkers() }
+            NSCursor.arrow.set()
+            return
+        }
+        if !magnified { FrameView.invisibleCursor.set() }
         hover = convert(event.locationInWindow, from: nil)
         updateMarkers()
+    }
+
+    /// True when the window's hit test at the mouse finds a view other than this one, i.e. SwiftUI content on top.
+    private func overlayUnderMouse(_ event: NSEvent) -> Bool {
+        guard let content = window?.contentView else { return false }
+        let point = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        guard let hit = content.hitTest(point) else { return false }
+        return hit !== self && !hit.isDescendant(of: self)
     }
     override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) { hover = nil; updateMarkers() }

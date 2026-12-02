@@ -137,6 +137,15 @@ struct StatusPopup: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
+            if let newest = model.collectedCrashReports.last {
+                HStack(alignment: .top) {
+                    Image(systemName: "exclamationmark.octagon.fill").foregroundColor(.orange)
+                    Text(crashText(newest)).fixedSize(horizontal: false, vertical: true)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([newest]) }
+                    Button("Dismiss") { model.collectedCrashReports = [] }
+                }
+                .modifier(StatusPopupBackground())
+            }
             if let err = model.errorMessage {
                 HStack(alignment: .top) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.red)
@@ -164,11 +173,23 @@ struct StatusPopup: View {
         .animation(.easeInOut(duration: 0.15), value: model.lastMessage)
         .animation(.easeInOut(duration: 0.15), value: model.errorMessage)
         .animation(.easeInOut(duration: 0.15), value: model.shotsInFlight)
+        .animation(.easeInOut(duration: 0.15), value: model.collectedCrashReports)
         .task(id: model.lastMessage) {
             guard !model.lastMessage.isEmpty else { return }
             try? await Task.sleep(nanoseconds: Self.noteSeconds * 1_000_000_000)
             if !Task.isCancelled { model.lastMessage = "" }
         }
+    }
+}
+
+extension StatusPopup {
+    /// "The app crashed on Dec 2 at 12:20. The report is saved in …" (or "3 crash reports" for several).
+    fileprivate func crashText(_ newest: URL) -> String {
+        let count = model.collectedCrashReports.count
+        let date = (try? newest.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "an earlier run"
+        let lead = count == 1 ? "The app crashed (\(date))." : "Found \(count) crash reports; the latest is from \(date)."
+        return lead + " Saved in ~/Library/Logs/\(AppFolders.logs.lastPathComponent)/crashes."
     }
 }
 
@@ -285,6 +306,14 @@ struct SettingsView: View {
                 LabeledContent("ExifTool", value: model.exifToolAvailable ? "found" : "not found")
             }
             Section("Diagnostics") {
+                HStack {
+                    LabeledContent("Event log and crash reports", value: AppFolders.logs.path)
+                        .lineLimit(1).truncationMode(.head)
+                    Button("Show") {
+                        try? FileManager.default.createDirectory(at: AppFolders.logs, withIntermediateDirectories: true)
+                        NSWorkspace.shared.activateFileViewerSelecting([Log.file.url])
+                    }
+                }
                 Toggle("Show live view statistics", isOn: $settings.showLiveViewStats)
                 Text("Frame rate, latency, decode time and dropped frames, at the bottom right of the Capture tab.")
                     .font(.caption).foregroundColor(.secondary)
@@ -310,6 +339,7 @@ struct SettingsView: View {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // Stored properties initialize in order: this must stay above `model`, so a second copy exits before touching the SDK.
     private let singleInstance: Void = SingleInstance.enforce()
+    private let logStarted: Void = Log.start()
     let model = CameraModel(isolatedDefaults: CommandLine.arguments.contains("--autotest"))
     private var sigSources: [DispatchSourceSignal] = []
 

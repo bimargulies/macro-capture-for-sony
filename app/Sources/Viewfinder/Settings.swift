@@ -60,4 +60,10 @@ enum AppFolders {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(name).appendingPathComponent("exploring")
     }
+    /// The app's event log and the crash reports collected from macOS.
+    static var logs: URL {
+        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Logs").appendingPathComponent(name)
+    }
+    static var crashReports: URL { logs.appendingPathComponent("crashes") }
 }

@@ -36,6 +36,19 @@ static uint64_t g_t0 = 0;
 // Sony's SDK crashes if Init() is called again after Release() in the same process,
 // so Init() runs once per process and Release() only at final shutdown.
 static bool g_sdkReady = false;
+static std::atomic<CameraBridgeLogFunction> g_logFunction {nullptr};
+
+void CameraBridgeSetLogFunction(CameraBridgeLogFunction function) {
+    g_logFunction.store(function);
+}
+
+/// Passes a finished line (no time stamp; the receiver adds its own) to the log function, if one is set.
+static void ForwardLog(const char *line) {
+    if (CameraBridgeLogFunction function = g_logFunction.load()) {
+        function(line);
+    }
+}
+
 static void WallLog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void WallLog(const char *fmt, ...) {
     time_t t = time(nullptr);
@@ -49,8 +62,16 @@ static void WallLog(const char *fmt, ...) {
     vsnprintf(body, sizeof body, fmt, ap);
     va_end(ap);
     fprintf(stderr, "[%s] %s\n", ts, body);
+    ForwardLog(body);
 }
-#define TLOG(msg) fprintf(stderr, "[+%7.1f ms] %s\n", (NowNanos() - g_t0) / 1e6, msg)
+
+static void TimedLog(const char *msg) {
+    char body[256];
+    snprintf(body, sizeof body, "[+%7.1f ms] %s", static_cast<double>(NowNanos() - g_t0) / 1e6, msg);
+    fprintf(stderr, "%s\n", body);
+    ForwardLog(body);
+}
+#define TLOG(msg) TimedLog(msg)
 
 static uint64_t Fnv1a(const unsigned char *p, size_t n) {
     uint64_t h = 1469598103934665603ULL;
