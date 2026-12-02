@@ -34,6 +34,18 @@ final class StagedRecoveryTests: XCTestCase {
         XCTAssertNil(store.context(for: arw))
     }
 
+    func testCropChoiceRoundTripsAndOldRecordsGetTheCameraCrop() throws {
+        let store = StagedRecovery(staging: staging)
+        let arw = try photo("SHOT2.ARW", "2026:11:22 16:00:00")
+        store.remember(ShotContext(mode: .capture, destination: dest, description: "", crop: .fourByFive), for: arw)
+        XCTAssertEqual(store.context(for: arw)?.crop, .fourByFive)
+        // A record written before crops were recorded.
+        let old = #"{"mode":"capture","destination":"/tmp","description":"d"}"#
+        try Data(old.utf8).write(to: staging.appendingPathComponent(".SHOT2.ARW.context.json"))
+        XCTAssertEqual(store.context(for: arw)?.crop, .camera)
+        XCTAssertEqual(store.context(for: arw)?.description, "d")
+    }
+
     func testOrphanContextsAreRemovedAndLiveOnesKept() throws {
         let store = StagedRecovery(staging: staging)
         let live = try photo("LIVE.ARW", "2026:11:22 16:00:00")

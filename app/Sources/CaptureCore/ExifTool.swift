@@ -14,7 +14,7 @@ public enum ExifToolError: Error, CustomStringConvertible {
     }
 }
 
-/// Runs ExifTool as a subprocess. The app only ever *reads* ARW files with it (the capture time):
+/// Runs ExifTool as a subprocess. The app only ever *reads* ARW files with it (the capture time and crop geometry):
 /// raw files are never rewritten, and descriptions travel in a sidecar `.xmp` (see PLAN.md).
 public struct ExifTool: Sendable {
     let executable: URL
@@ -78,5 +78,14 @@ public struct ExifTool: Sendable {
             throw ExifToolError.unreadable("No usable capture time in \(file.lastPathComponent).")
         }
         return t
+    }
+
+    /// The raw file's default crop and the camera's aspect-ratio crop, for the sidecar's crop. Nil if unreadable.
+    public func rawGeometry(of file: URL) async -> RawGeometry? {
+        guard let out = try? await run(["-n", "-f", "-p", "$DefaultCropOrigin|$DefaultCropSize|$SonyCropTopLeft|$SonyCropSize", file.path])
+        else { return nil }
+        let parts = out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4 else { return nil }
+        return RawGeometry(defaultOrigin: parts[0], defaultSize: parts[1], cameraOrigin: parts[2], cameraSize: parts[3])
     }
 }

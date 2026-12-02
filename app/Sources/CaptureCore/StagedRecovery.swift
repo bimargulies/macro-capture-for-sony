@@ -11,6 +11,8 @@ public struct StagedRecovery: Sendable {
         var mode: String
         var destination: String?
         var description: String
+        /// Missing in records written before crops were recorded; those get the camera's crop.
+        var crop: String?
     }
 
     private func contextURL(for arw: URL) -> URL {
@@ -25,7 +27,8 @@ public struct StagedRecovery: Sendable {
     }
 
     public func remember(_ context: ShotContext, for arw: URL) {
-        let record = Record(mode: context.mode.rawValue, destination: context.destination?.path, description: context.description)
+        let record = Record(mode: context.mode.rawValue, destination: context.destination?.path, description: context.description,
+                            crop: context.crop.rawValue)
         guard let data = try? JSONEncoder().encode(record) else { return }
         try? data.write(to: contextURL(for: arw), options: .atomic)
     }
@@ -36,7 +39,7 @@ public struct StagedRecovery: Sendable {
               let record = try? JSONDecoder().decode(Record.self, from: data),
               let mode = CaptureMode(rawValue: record.mode) else { return nil }
         return ShotContext(mode: mode, destination: record.destination.map { URL(fileURLWithPath: $0, isDirectory: true) },
-                           description: record.description)
+                           description: record.description, crop: record.crop.flatMap(CropChoice.init(rawValue:)) ?? .camera)
     }
 
     public func forget(_ arw: URL) {

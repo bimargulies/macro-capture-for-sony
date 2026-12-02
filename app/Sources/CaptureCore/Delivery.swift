@@ -14,11 +14,13 @@ public struct ShotContext: Sendable {
     public var mode: CaptureMode
     public var destination: URL?
     public var description: String
+    /// The crop the sidecar records: the camera's own, or the viewfinder's 4x5 frame when it was showing.
+    public var crop: CropChoice
     /// The Mac's wall-clock time when the capture event arrived (to learn the camera's clock offset).
     public var macTime: NaiveTime
 
-    public init(mode: CaptureMode, destination: URL?, description: String, macTime: NaiveTime = .local()) {
-        self.mode = mode; self.destination = destination; self.description = description; self.macTime = macTime
+    public init(mode: CaptureMode, destination: URL?, description: String, crop: CropChoice = .camera, macTime: NaiveTime = .local()) {
+        self.mode = mode; self.destination = destination; self.description = description; self.crop = crop; self.macTime = macTime
     }
 }
 
@@ -110,20 +112,23 @@ public actor DeliveryPipeline {
             let placed = try place(staged, in: dir, named: name, createIfNeeded: false, exclusive: true)
             // The photo is delivered. The sidecar goes last; a failure here must not lose or re-send the photo.
             let sidecar = XMPSidecar.url(for: placed)
-            let warning = await writeSidecar(XMPSidecar.make(description: context.description), to: sidecar)
+            let crop = await exiftool?.rawGeometry(of: placed)?.crop(context.crop)
+            let warning = await writeSidecar(XMPSidecar.make(description: context.description, crop: crop), to: sidecar)
             return DeliveryResult(url: placed, mode: .capture, cameraTime: cameraTime, warning: warning)
         }
     }
 
     /// Copies an exploring-mode photo into the destination as a capture (the original stays in the exploring
-    /// folder). Same rules as a fresh capture: atomic placement, then the sidecar with the description, last.
-    public func promote(exploring file: URL, description: String, into dir: URL) async throws -> DeliveryResult {
+    /// folder). Same rules as a fresh capture: atomic placement, then the sidecar with the description and crop, last.
+    public func promote(exploring file: URL, description: String, crop choice: CropChoice = .camera,
+                        into dir: URL) async throws -> DeliveryResult {
         try requireUsable(dir)
         let cameraTime = try? await exiftool?.captureTime(of: file)
         let date = cameraTime ?? .local()
         let name = reserveName(in: dir, date: date)
         let placed = try place(file, in: dir, named: name, createIfNeeded: false, exclusive: true, keepSource: true)
-        let warning = await writeSidecar(XMPSidecar.make(description: description), to: XMPSidecar.url(for: placed))
+        let crop = await exiftool?.rawGeometry(of: placed)?.crop(choice)
+        let warning = await writeSidecar(XMPSidecar.make(description: description, crop: crop), to: XMPSidecar.url(for: placed))
         return DeliveryResult(url: placed, mode: .capture, cameraTime: cameraTime, warning: warning)
     }
 

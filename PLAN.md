@@ -483,3 +483,11 @@ The SDK mirrors the camera: a mode plus a separate temperature.
 - `CrDeviceProperty_Colortemp`: kelvin, step 100 (step from the property's own range; `ColortempStep` is not listed for the A7R V); only meaningful when the mode is `ColorTemp`.
 - Fine-tuning on the A7R V is `ColorTuningAB` and `ColorTuningGM` (0.25 steps). `WhiteBalanceTint` and `WhiteBalanceTintStep` are not listed for it.
 - Video-oriented extras, probably not reported on the A7R V: `WhiteBalanceModeSetting` (automatic/manual), `WhiteBalanceSwitch` (preset/memory A/memory B), R/B gain, offsets.
+
+## Crop in the sidecar (2026-12-02)
+
+- The A7R V records the whole 3:2 sensor in every ARW (default crop 9504x6336 at 32,20) and marks the camera's aspect-ratio crop in Sony's private tags (`SonyCropTopLeft` 560,20, `SonyCropSize` 8448x6336 at 4:3). Camera Raw applies that to the ARW, but **dnglab drops it**, so imported DNGs opened at full sensor size.
+- Decision (user): each delivered photo's sidecar carries a Camera Raw crop (`crs:HasCrop`, `crs:CropTop/Left/Bottom/Right`, `crs:CropAngle` 0): the 4x5 frame if it was showing at the shutter press, else the camera's crop (none when the camera records the whole sensor). The app works it out from the ARW's own tags, read with ExifTool (`RawGeometry`). The importer (0.10.0) copies only the sidecar's crop into the DNG; it does not read Sony's tags.
+- **Coordinates, tested in Camera Raw on a dnglab DNG tagged "Rotate 90 CW":** the fractions are of the DNG's default crop area, on the sensor, before orientation. A crop of the left half showed as the top half; the camera's 4:3 and a sensor-wide 5:4 looked as expected. The viewfinder draws its frame on the unrotated picture, so on the sensor the 4x5 is always 5 wide by 4 high (inside the camera's 4:3 area), whatever the display rotation or the orientation tag.
+- Exploring photos have no sidecar, so no crop. "Capture this photo" uses the 4x5 toggle as it is when pressed. Staged photos keep the choice made at the press (older records get the camera's crop).
+- Untested: an ARW with our sidecar opened directly in Bridge (the coordinates there may be relative to the camera's crop, not the whole sensor). Not the normal path, because the importer converts and deletes ARWs.

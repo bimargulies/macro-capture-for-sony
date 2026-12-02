@@ -189,11 +189,13 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         let files = store.stagedPhotos()
         let destination = settings.destinationURL
         let description = settings.photoDescription
+        let crop = cropChoice
         recoveringStaged = true
         Task {
             store.removeOrphanContexts()
             let contexts = Dictionary(uniqueKeysWithValues: files.map { file in
-                (file, store.context(for: file) ?? ShotContext(mode: .capture, destination: destination, description: description))
+                (file, store.context(for: file) ?? ShotContext(mode: .capture, destination: destination, description: description,
+                                                               crop: crop))
             })
             for dir in Set(contexts.values.compactMap(\.destination) + [destination].compactMap { $0 }) {
                 StagedRecovery.removeAbandonedPartials(in: dir)
@@ -450,6 +452,9 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
 
     // MARK: Shutter
 
+    /// The crop a photo taken now gets in its sidecar: the 4x5 frame while it is showing, else the camera's own.
+    private var cropChoice: CropChoice { settings.showCropGuide ? .fourByFive : .camera }
+
     /// Hold (true) or release (false) the half-press, like the physical button.
     func setHalfPress(_ pressed: Bool) {
         guard state == .connected, pressed != halfPressed else { return }
@@ -475,7 +480,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
             return
         }
         let ctx = ShotContext(mode: settings.mode, destination: settings.destinationURL,
-                              description: settings.photoDescription, macTime: .local())
+                              description: settings.photoDescription, crop: cropChoice, macTime: .local())
         let shot = PendingShot(context: ctx)
         Log.file.write("shutter pressed (\(ctx.mode.rawValue)\(halfPressed ? ", half-press held" : ""))")
         pending.append(shot)
@@ -651,7 +656,10 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
         let ctx: ShotContext
         let firedFromApp = !pending.isEmpty
         if firedFromApp { ctx = pending.removeFirst().context }
-        else { ctx = ShotContext(mode: settings.mode, destination: settings.destinationURL, description: settings.photoDescription) }
+        else {
+            ctx = ShotContext(mode: settings.mode, destination: settings.destinationURL, description: settings.photoDescription,
+                              crop: cropChoice)
+        }
         updatePendingState()
         stagedStore.remember(ctx, for: staged)
         deliver(staged, ctx, showInViewer: firedFromApp && ctx.mode == .exploring)
@@ -731,9 +739,10 @@ final class CameraModel: NSObject, ObservableObject, CameraBridgeDelegate {
             return
         }
         let description = settings.photoDescription
+        let crop = cropChoice
         Task {
             do {
-                let result = try await pipeline.promote(exploring: item.url, description: description, into: dir)
+                let result = try await pipeline.promote(exploring: item.url, description: description, crop: crop, into: dir)
                 await MainActor.run {
                     self.viewer.markCaptured(item.id)
                     if let w = result.warning { self.errorMessage = w }

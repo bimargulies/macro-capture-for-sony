@@ -20,8 +20,10 @@ public enum XMPSidecar {
     /// An XMP packet for a photo. The description is Dublin Core `dc:description` (language "x-default");
     /// it is left out when empty. Every delivered photo gets a sidecar even without a description: its
     /// presence tells the importer the photo is complete, and that nothing more is coming.
-    /// A marker's sidecar also carries `markerKeyword` and a readable title.
-    public static func make(description: String?, marker: Bool = false) -> Data {
+    /// A marker's sidecar also carries `markerKeyword` and a readable title. A `crop` is written as Camera Raw
+    /// settings (`crs:HasCrop`, `crs:CropTop` and so on), which Bridge, Camera Raw and Lightroom apply, and which
+    /// the importer copies into the DNG.
+    public static func make(description: String?, marker: Bool = false, crop: RawCrop? = nil) -> Data {
         let text = escape(clean(description ?? ""))
         var body = ""
         if marker {
@@ -41,11 +43,19 @@ public enum XMPSidecar {
                </dc:description>
             """
         }
+        var attributes = ""
+        if let crop {
+            func f(_ v: Double) -> String { String(format: "%.6f", v) }
+            attributes = """
+             xmlns:crs="\(crsNamespace)" crs:HasCrop="True" crs:CropTop="\(f(crop.top))" crs:CropLeft="\(f(crop.left))" \
+            crs:CropBottom="\(f(crop.bottom))" crs:CropRight="\(f(crop.right))" crs:CropAngle="0"
+            """
+        }
         let xml = """
         <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
         <x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Macro Capture for Sony">
          <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-          <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:CreatorTool="Macro Capture for Sony">\(body)
+          <rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:CreatorTool="Macro Capture for Sony"\(attributes)>\(body)
           </rdf:Description>
          </rdf:RDF>
         </x:xmpmeta>
@@ -54,6 +64,8 @@ public enum XMPSidecar {
         """
         return Data(xml.utf8)
     }
+
+    static let crsNamespace = "http://ns.adobe.com/camera-raw-settings/1.0/"
 
     /// Single line, trimmed, with characters that are not allowed in XML removed.
     static func clean(_ s: String) -> String {
