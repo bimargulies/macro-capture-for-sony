@@ -206,6 +206,17 @@ The A7 III is converted to infrared, and its photos and live view have a strong 
 
 Some dyes, plants and fabrics reflect infrared strongly and will stay a little off with any software fix; only a filter cures that.
 
+### Chart test, 2026-12-02
+
+A Tiffen Color Control Patches strip, under the macro lighting (Adaptalux white LEDs), shot raw with both bodies: the same Voigtländer 110 mm, 0.3 s at f/6.3, ISO 200 (the A7R V's CAP-20261202-0004, the A7 III's CAP-20261202-0005). The patches were measured in linear raw. The A7R V served as the reference, and colour error was judged as ΔE in Lab through the A7R V's matrix.
+
+- **Full spectrum:** every patch keeps a distinct hue, so step 1 is settled and the colours are correctable in principle.
+- **Raw white (R, G, B, relative to G):** A7 III 0.81, 1, 0.56; A7R V 0.41, 1, 0.60. The extra red is the cast. The white LEDs' phosphor emits out to about 750 nm, which a stock sensor filter cuts, so even LED light carries enough deep red and infrared to matter.
+- **White balance alone** (on the White patch): mean ΔE 14. Neutrals, reds, magentas, yellows and the light green land within about 2 to 10. The blues and cyans are far off (ΔE 20 to 50), mostly in lightness: the A7 III sees the pale blue patch at L 151 against 102, the dark blue at L 78 against 38, and dark blue drifts toward violet. Those inks reflect deep red and infrared, which the converted sensor adds to every channel.
+- **A fitted 3x3 matrix** (the most a camera profile's matrix can do): mean ΔE 12.7 on all patches, or 8.4 on the patches other than blue when the blues are left out of the fit. The blues stay at about 45. A plain least-squares fit in raw space is unstable (the A7 III's channels are too alike), so the fit minimised ΔE directly.
+- **Conclusion:** a profile adds little over white balance. A per-camera white balance in the sidecar is worth having for live view and as a default. For colour that matters, especially blues, cyans and violets, an IR-cut filter on the lens is the only real fix.
+- **Decision (2026-12-02):** the user has an IR-cut filter. It needs a step-down adapter to fit the Voigtländer 110 mm, and that is the fix. No colour-correction code (sidecar white balance, live-view correction, camera profile) is planned. If any of it is wanted later, re-shoot the chart with the filter on first, since the filter changes everything measured above.
+
 ## Later (out of scope for now)
 
 Camera settings control, shutter release, image transfer, tethered capture workflow.
