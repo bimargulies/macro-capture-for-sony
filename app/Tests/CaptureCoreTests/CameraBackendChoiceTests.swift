@@ -16,6 +16,13 @@ final class CameraBackendChoiceTests: XCTestCase {
         XCTAssertEqual(CameraBackendKind.choose(sonyUSBProducts: ["ILCE-7M3"]), .gphoto2)
     }
 
+    func testSonyDevicesThatAreNotCamerasUseTheSDK() {
+        // A card reader, or a camera whose USB mode hides its model name.
+        XCTAssertEqual(CameraBackendKind.choose(sonyUSBProducts: ["USB Bus-powered Device"]), .sonySDK)
+        XCTAssertEqual(CameraBackendKind.choose(sonyUSBProducts: ["MRW-G2"]), .sonySDK)
+        XCTAssertEqual(CameraBackendKind.choose(sonyUSBProducts: ["USB Bus-powered Device", "ILCE-7M3"]), .gphoto2)
+    }
+
     func testBothConnectedPrefersTheSDK() {
         XCTAssertEqual(CameraBackendKind.choose(sonyUSBProducts: ["ILCE-7M3", "ILCE-7RM5"]), .sonySDK)
     }

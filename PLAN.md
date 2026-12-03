@@ -183,7 +183,7 @@ The user's other body is an A7 III (ILCE-7M3), converted to infrared. The SDK ca
 
 Implemented (`app/Sources/Viewfinder/GPhotoBackend.swift`) and passing `--autotest` on the A7 III:
 
-- Choice: the backend is picked at each connect from the Sony product names on USB (`CameraBackendKind.choose`). Only one camera is ever plugged in at a time.
+- Choice: the backend is picked at each connect from the Sony product names on USB (`CameraBackendKind.choose`). Only one camera is ever plugged in at a time. Only a name that looks like a camera model (ILCE-, ILME-, ILX-, DSC-, ZV-) and is missing from the SDK's list selects libgphoto2; any other Sony device leaves the SDK in charge. On 2026-12-02 a Sony device calling itself "USB Bus-powered Device" (product 0x096F) had sent the app to libgphoto2, which then found no camera.
 - Threading: libgphoto2 is not thread-safe per camera, so one worker thread owns it. Commands run between live-view frames; settings are re-read every 0.5 s and events polled every 0.25 s.
 - Live view: `gp_camera_capture_preview`, 1024x576 JPEG at about 30 fps (the A7R V's SDK frames are larger). Five seconds of failing frames count as a disconnect.
 - Settings: the raw PTP properties (`/main/other/5007` F-number, `d20d` shutter, `d21e` ISO, `5010` compensation, `500e` program, `5005` white balance, `d20f` color temperature) use the same encodings as the SDK, except white balance codes, which are mapped. White balance and color temperature set correctly (checked with the gphoto2 CLI). There is no metered-manual level.

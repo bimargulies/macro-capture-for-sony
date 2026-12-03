@@ -14,12 +14,18 @@ public enum CameraBackendKind: String, Sendable {
         "BRC-AM7", "ILME-FR7", "ILME-FX2", "DSC-RX1RM3", "ILCE-7M5", "PXW-Z300", "PXW-Z380", "ILCE-7RM6",
     ]
 
-    /// Picks the backend from the product names of the Sony devices on USB. The SDK unless every Sony device on USB
-    /// is a model it does not know: with none on USB the camera may be on the network, which only the SDK reaches.
+    /// The prefixes of Sony camera model names (Alpha, cinema, Cyber-shot, ZV). Other Sony USB devices, such as card
+    /// readers or a camera in a mode that hides its model ("USB Bus-powered Device"), say nothing about the backend.
+    public static let cameraPrefixes = ["ILCE-", "ILME-", "ILX-", "DSC-", "ZV-"]
+
+    /// Picks the backend from the product names of the Sony devices on USB: libgphoto2 only when a Sony camera model
+    /// the SDK does not know is plugged in and no model it knows is. Otherwise the SDK, which also covers a camera
+    /// on the network or one whose model name is not on USB.
     public static func choose(sonyUSBProducts: [String]) -> CameraBackendKind {
-        let names = sonyUSBProducts.map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty }
-        if names.isEmpty || names.contains(where: sdkModels.contains) { return .sonySDK }
-        return .gphoto2
+        let names = sonyUSBProducts.map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
+        if names.contains(where: sdkModels.contains) { return .sonySDK }
+        let unlistedCamera = names.contains { name in cameraPrefixes.contains { name.hasPrefix($0) } }
+        return unlistedCamera ? .gphoto2 : .sonySDK
     }
 }
 
