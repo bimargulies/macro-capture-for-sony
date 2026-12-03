@@ -98,18 +98,36 @@ struct ControlsView: View {
                 Toggle("4×5", isOn: $settings.showCropGuide)
                     .toggleStyle(.button)
                     .help("Show an orange 4×5 crop frame on the live view. It turns with the rotation: landscape, or portrait when rotated a quarter turn.")
-                Text("Magnifier").foregroundColor(.secondary)
-                Picker("Magnifier", selection: Binding(get: { model.magnifierRatio },
-                                                       set: { model.setMagnifier(ratio: $0) })) {
-                    Text("Off").tag(UInt32(0))
-                    ForEach(model.magnifierRatios, id: \.self) { Text("×" + String(format: "%.1f", Double($0) / 10)).tag($0) }
+                if model.supportsMagnifier {
+                    Text("Magnifier").foregroundColor(.secondary)
+                    Picker("Magnifier", selection: Binding(get: { model.magnifierRatio },
+                                                           set: { model.setMagnifier(ratio: $0) })) {
+                        Text("Off").tag(UInt32(0))
+                        ForEach(model.magnifierRatios, id: \.self) { Text("×" + String(format: "%.1f", Double($0) / 10)).tag($0) }
+                    }
+                    .pickerStyle(.segmented).frame(width: 190).labelsHidden()
+                    .disabled(!connected || model.magnifierRatios.isEmpty)
+                    .help("Focus magnifier. Click the picture to mark a spot (orange corners follow the mouse, gray corners stay), then choose a power to magnify there. "
+                        + "Double-click the picture to mark a spot and magnify it at ×4.7. "
+                        + "While magnified, click to switch between ×4.7 and ×9.3, and double-click (or Off, or Esc) to return.")
+                } else {
+                    Text("Zoom").foregroundColor(.secondary)
+                    Button { model.zoomOut() } label: { Image(systemName: "minus.magnifyingglass") }
+                        .keyboardShortcut("-", modifiers: .command)
+                        .disabled(model.viewZoom <= 1)
+                        .help("Zoom the live view out (⌘-)")
+                    Button { model.zoomIn() } label: { Image(systemName: "plus.magnifyingglass") }
+                        .keyboardShortcut("=", modifiers: .command)
+                        .disabled(model.viewZoom >= (FrameView.zoomSteps.last ?? 1))
+                        .help("Zoom the live view in (⌘+). This camera has no focus magnifier here, so this only enlarges the live-view "
+                            + "picture it sends. Drag to move around; double-click the picture (or ×1, or Esc) to see it all.")
+                    Button("×1") { model.zoomToFit() }
+                        .disabled(model.viewZoom <= 1)
+                        .help("Show the whole live view (Esc)")
+                    Text(model.viewZoom <= 1 ? "" : "×" + String(format: "%g", Double(model.viewZoom)))
+                        .monospacedDigit().foregroundColor(.secondary).frame(width: 28, alignment: .leading)
                 }
-                .pickerStyle(.segmented).frame(width: 190).labelsHidden()
-                .disabled(!connected || model.magnifierRatios.isEmpty)
-                .help("Focus magnifier. Click the picture to mark a spot (orange corners follow the mouse, gray corners stay), then choose a power to magnify there. "
-                    + "Double-click the picture to mark a spot and magnify it at ×4.7. "
-                    + "While magnified, click to switch between ×4.7 and ×9.3, and double-click (or Off, or Esc) to return.")
-                Button("") { model.setMagnifier(ratio: 0) }
+                Button("") { model.unmagnify() }
                     .keyboardShortcut(.escape, modifiers: [])
                     .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
                 Button(model.stackOpen ? "End stack" : "Begin stack") { model.toggleStack() }

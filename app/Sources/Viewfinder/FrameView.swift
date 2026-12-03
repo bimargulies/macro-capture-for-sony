@@ -18,6 +18,7 @@ final class FrameView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.black.cgColor
+        layer?.masksToBounds = true
         imageLayer.contentsGravity = .resizeAspect
         layer?.addSublayer(imageLayer)
         setUpMarkers()
@@ -70,6 +71,71 @@ final class FrameView: NSView {
         }
     }
 
+    /// False for a camera without a usable focus magnifier: no corner cursor, and the mouse pans the zoomed picture instead.
+    var magnifierAvailable = true {
+        didSet {
+            guard magnifierAvailable != oldValue else { return }
+            hover = nil
+            placed = nil
+            if magnifierAvailable { setZoom(1) }
+            updateMarkers()
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    // MARK: On-screen zoom (cameras without a magnifier)
+
+    /// The zoom steps, as multiples of the fitted picture.
+    static let zoomSteps: [CGFloat] = [1, 1.5, 2, 3, 4, 6]
+    /// On-screen zoom of the live view. Enlarges the frames the camera sends; no extra detail.
+    private(set) var zoom: CGFloat = 1
+    /// The picture point at the middle of the view while zoomed, as fractions of the unrotated picture.
+    private var zoomCenter = CGPoint(x: 0.5, y: 0.5)
+    /// Called on the main thread whenever the zoom changes.
+    var onZoomChanged: ((CGFloat) -> Void)?
+    private var dragStart: NSPoint?
+
+    func zoomIn() { setZoom(Self.zoomSteps.first { $0 > zoom + 0.01 } ?? zoom) }
+    func zoomOut() { setZoom(Self.zoomSteps.last { $0 < zoom - 0.01 } ?? 1) }
+
+    func setZoom(_ z: CGFloat) {
+        let z = min(max(z, 1), Self.zoomSteps.last ?? 1)
+        if z == 1 { zoomCenter = CGPoint(x: 0.5, y: 0.5) }
+        guard z != zoom else { return }
+        zoom = z
+        clampZoomCenter()
+        needsLayout = true
+        window?.invalidateCursorRects(for: self)
+        onZoomChanged?(z)
+    }
+
+    /// Keeps the zoomed picture covering the area the whole picture fills when fitted.
+    private func clampZoomCenter() {
+        let m = 0.5 / zoom
+        zoomCenter = CGPoint(x: min(max(zoomCenter.x, m), 1 - m), y: min(max(zoomCenter.y, m), 1 - m))
+    }
+
+    /// Where the picture's centre sits in the view, given the zoom and the point shown in the middle.
+    private func zoomedPosition() -> CGPoint {
+        let c = CGPoint(x: bounds.midX, y: bounds.midY), z = viewPoint(zoomCenter)
+        return CGPoint(x: c.x - zoom * (z.x - c.x), y: c.y - zoom * (z.y - c.y))
+    }
+
+    /// Image fractions to a point in the view, allowing for the zoom.
+    private func shownPoint(_ f: CGPoint) -> NSPoint {
+        let v = viewPoint(f), pos = zoomedPosition()
+        return NSPoint(x: pos.x + zoom * (v.x - bounds.midX), y: pos.y + zoom * (v.y - bounds.midY))
+    }
+
+    /// Drag while zoomed: move the picture with the mouse.
+    private func pan(by d: NSPoint) {
+        let c = NSPoint(x: bounds.midX, y: bounds.midY)
+        let a = imagePoint(c), b = imagePoint(NSPoint(x: c.x - d.x / zoom, y: c.y - d.y / zoom))
+        zoomCenter = CGPoint(x: zoomCenter.x + b.x - a.x, y: zoomCenter.y + b.y - a.y)
+        clampZoomCenter()
+        needsLayout = true
+    }
+
     private let hoverLayer = CAShapeLayer()
     private let placedLayer = CAShapeLayer()
     private let cropLayer = CAShapeLayer()
@@ -106,7 +172,12 @@ final class FrameView: NSView {
     }()
 
     override func resetCursorRects() {
-        if !magnified && !covered { addCursorRect(bounds, cursor: FrameView.invisibleCursor) }
+        guard !covered else { return }
+        if !magnifierAvailable {
+            if zoom > 1 { addCursorRect(bounds, cursor: .openHand) }
+        } else if !magnified {
+            addCursorRect(bounds, cursor: FrameView.invisibleCursor)
+        }
     }
 
     /// Size of the displayed picture in view points, and the fit scale (view points per image pixel).
@@ -168,7 +239,7 @@ final class FrameView: NSView {
         if h > imageSize.height { h = imageSize.height; w = h * aspect }
         let fx = w / imageSize.width / 2, fy = h / imageSize.height / 2
         let corners = [CGPoint(x: 0.5 - fx, y: 0.5 - fy), CGPoint(x: 0.5 + fx, y: 0.5 - fy),
-                       CGPoint(x: 0.5 + fx, y: 0.5 + fy), CGPoint(x: 0.5 - fx, y: 0.5 + fy)].map(viewPoint)
+                       CGPoint(x: 0.5 + fx, y: 0.5 + fy), CGPoint(x: 0.5 - fx, y: 0.5 + fy)].map(shownPoint)
         let path = CGMutablePath()
         path.addLines(between: corners)
         path.closeSubpath()
@@ -182,7 +253,7 @@ final class FrameView: NSView {
         hoverLayer.frame = bounds
         cropLayer.frame = bounds
         cropLayer.path = showCropGuide && !magnified ? cropPath() : nil
-        if magnified { placedLayer.path = nil; hoverLayer.path = nil }
+        if magnified || !magnifierAvailable { placedLayer.path = nil; hoverLayer.path = nil }
         else {
             placedLayer.path = placed.map { cornerPath(around: viewPoint($0)) }
             hoverLayer.path = hover.map { cornerPath(around: $0) }
@@ -198,6 +269,7 @@ final class FrameView: NSView {
             NSCursor.arrow.set()
             return
         }
+        guard magnifierAvailable else { return }
         if !magnified { FrameView.invisibleCursor.set() }
         hover = convert(event.locationInWindow, from: nil)
         updateMarkers()
@@ -210,11 +282,27 @@ final class FrameView: NSView {
         guard let hit = content.hitTest(point) else { return false }
         return hit !== self && !hit.isDescendant(of: self)
     }
-    override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseDragged(with event: NSEvent) {
+        guard !magnifierAvailable else { mouseMoved(with: event); return }
+        guard !covered, zoom > 1, let start = dragStart else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        pan(by: NSPoint(x: p.x - start.x, y: p.y - start.y))
+        dragStart = p
+    }
+    override func mouseUp(with event: NSEvent) {
+        if dragStart != nil { dragStart = nil; window?.invalidateCursorRects(for: self) }
+    }
     override func mouseExited(with event: NSEvent) { hover = nil; updateMarkers() }
 
     override func mouseDown(with event: NSEvent) {
         guard !covered else { return }
+        guard magnifierAvailable else {
+            // Drag to pan; double-click returns to the whole picture.
+            if event.clickCount == 2 { setZoom(1); return }
+            dragStart = convert(event.locationInWindow, from: nil)
+            if zoom > 1 { NSCursor.closedHand.set() }
+            return
+        }
         guard !magnified else { handleMagnifiedClick(event); return }
         let p = convert(event.locationInWindow, from: nil)
         let f = imagePoint(p)
@@ -253,8 +341,9 @@ final class FrameView: NSView {
         // so the rotated picture still fits the view.
         let odd = quarterTurns % 2 == 1
         imageLayer.bounds = CGRect(x: 0, y: 0, width: odd ? b.height : b.width, height: odd ? b.width : b.height)
-        imageLayer.position = CGPoint(x: b.midX, y: b.midY)
-        imageLayer.transform = CATransform3DMakeRotation(-CGFloat(quarterTurns) * .pi / 2, 0, 0, 1)
+        clampZoomCenter()
+        imageLayer.position = zoom == 1 ? CGPoint(x: b.midX, y: b.midY) : zoomedPosition()
+        imageLayer.transform = CATransform3DScale(CATransform3DMakeRotation(-CGFloat(quarterTurns) * .pi / 2, 0, 0, 1), zoom, zoom, 1)
         CATransaction.commit()
         updateMarkers()
     }

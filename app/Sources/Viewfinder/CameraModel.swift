@@ -74,6 +74,11 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     // Focus magnifier. Ratio 0 = off, else tenths of a power (47 = x4.7).
     @Published var magnifierRatios: [UInt32] = []
     @Published var magnifierRatio: UInt32 = 0
+    /// False for a camera whose focus magnifier cannot be driven (the A7 III through libgphoto2). The live view
+    /// then offers an on-screen zoom instead.
+    @Published private(set) var supportsMagnifier = true
+    /// On-screen zoom of the live view (1 = fitted), for cameras without a magnifier.
+    @Published private(set) var viewZoom: CGFloat = 1
     /// Ratio used when a click turns the magnifier on; the last one chosen.
     private(set) var preferredRatio: UInt32 = 0
     /// Magnifier centre as a fraction of the unrotated full picture (0...1, origin top-left).
@@ -158,6 +163,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         frameView.onDoubleClick = { [weak self] p in self?.magnifyForDoubleClick(at: p) }
         frameView.onMagnifiedClick = { [weak self] in self?.toggleMagnifierPower() }
         frameView.onMagnifiedDoubleClick = { [weak self] in self?.setMagnifier(ratio: 0) }
+        frameView.onZoomChanged = { [weak self] z in self?.viewZoom = z }
         frameView.onDisplayed = { [weak self] latency, decode, size in self?.record(latency, decode, size) }
         try? FileManager.default.createDirectory(at: AppFolders.staging, withIntermediateDirectories: true)
         viewer.reload()
@@ -252,6 +258,15 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     }
 
     // MARK: Magnifier
+
+    func zoomIn() { frameView.zoomIn() }
+    func zoomOut() { frameView.zoomOut() }
+    func zoomToFit() { frameView.setZoom(1) }
+
+    /// Esc: back to the whole picture, from the magnifier or the on-screen zoom.
+    func unmagnify() {
+        if supportsMagnifier { setMagnifier(ratio: 0) } else { zoomToFit() }
+    }
 
     /// Magnifies at `center` (fractions of the full picture), or turns the magnifier off with ratio 0.
     /// Commands are coalesced: while the camera is busy only the newest request is kept.
@@ -611,6 +626,11 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         if newState == .connected {
             ctl.async { try? bridge.setSaveFolder(AppFolders.staging.path) }  // reapply after an SDK reconnect
             refreshMagnifier()
+            let magnifier = bridge.supportsMagnifier
+            DispatchQueue.main.async {
+                self.supportsMagnifier = magnifier
+                self.frameView.magnifierAvailable = magnifier
+            }
             if let note = bridge.transferNote { DispatchQueue.main.async { self.lastMessage = note } }
         }
         if newState == .disconnected {
