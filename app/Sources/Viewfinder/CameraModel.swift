@@ -114,7 +114,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         !pending.isEmpty || deliveriesInFlight > 0 || recoveringStaged || (!markerQueue.isEmpty && failed.isEmpty)
     }
 
-    /// A press with no capture signal after this long did not fire (the camera may have been busy).
+    /// A press with no capture signal after this long did not fire (the camera may have been busy). Lengthened by
+    /// the shutter speed at the press (see `ExposureText.captureTimeout`).
     var captureTimeoutSeconds = 8.0
     /// A captured photo that has not arrived after this long is given up on.
     var transferTimeoutSeconds = 180.0
@@ -510,10 +511,17 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
                     Thread.sleep(forTimeInterval: 0.3)
                     try self.bridge.setHalfPress(false)
                 }
-                // The commands were accepted; now the camera must confirm that it took the photo.
-                DispatchQueue.main.asyncAfter(deadline: .now() + self.captureTimeoutSeconds) {
+                // The commands were accepted; now the camera must confirm that it took the photo, which takes at
+                // least as long as the exposure.
+                let speed = self.bridge.readExposure()[CameraBridgePropShutterSpeed]
+                let timeout = ExposureText.captureTimeout(shutter: speed, base: self.captureTimeoutSeconds)
+                if timeout > self.captureTimeoutSeconds {
+                    Log.file.write("waiting up to \(Int(timeout)) s for the capture signal (shutter "
+                        + "\(speed.flatMap(ExposureText.shutter) ?? "unknown"))")
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
                     self.expire(shot.id, ifCaptured: false,
-                                message: "The camera did not take the photo (no capture signal within \(Int(self.captureTimeoutSeconds)) s). It may have been busy; try again.")
+                                message: "The camera did not take the photo (no capture signal within \(Int(timeout)) s). It may have been busy; try again.")
                 }
             } catch {
                 try? self.bridge.setHalfPress(false)

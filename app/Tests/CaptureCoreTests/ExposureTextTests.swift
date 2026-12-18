@@ -20,6 +20,14 @@ final class ExposureTextTests: XCTestCase {
         XCTAssertEqual(ExposureText.shutter(0x0008000A), "0.8\"")
         XCTAssertEqual(ExposureText.shutter(0), "Bulb")
     }
+    func testCaptureTimeoutAllowsForTheExposureAndNoiseReduction() {
+        XCTAssertEqual(ExposureText.captureTimeout(shutter: 0x00010FA0, base: 8), 8 + 2.0 / 4000, accuracy: 1e-9)
+        XCTAssertEqual(ExposureText.captureTimeout(shutter: 0x00190001, base: 8), 8 + 50)        // 25"
+        XCTAssertEqual(ExposureText.captureTimeout(shutter: 0x00FA000A, base: 8), 8 + 50)        // 250/10 = 25"
+        XCTAssertEqual(ExposureText.captureTimeout(shutter: 0, base: 8), 8)                      // bulb
+        XCTAssertEqual(ExposureText.captureTimeout(shutter: 0xFFFFFFFF, base: 8), 8 + 60)        // no reading
+        XCTAssertEqual(ExposureText.captureTimeout(shutter: nil, base: 8), 8 + 60)
+    }
     func testISO() {
         XCTAssertEqual(ExposureText.iso(400), "ISO 400")
         XCTAssertEqual(ExposureText.iso(0x00FFFFFF), "ISO Auto")

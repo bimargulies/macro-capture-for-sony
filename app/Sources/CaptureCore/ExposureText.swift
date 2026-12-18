@@ -24,6 +24,24 @@ public enum ExposureText {
         return String(format: "%.1f\"", Double(num) / Double(den))
     }
 
+    /// Shutter speed in seconds (same encoding as `shutter`). Nil for bulb (0) and for no reading.
+    public static func shutterSeconds(_ v: UInt64) -> Double? {
+        let raw = UInt32(truncatingIfNeeded: v)
+        if raw == 0 || raw == 0xFFFFFFFF { return nil }
+        let num = raw >> 16, den = raw & 0xFFFF
+        return den == 0 ? nil : Double(num) / Double(den)
+    }
+
+    /// How long to wait after the full press for the camera to report the photo, given the shutter speed read then
+    /// (nil if it could not be read). The exposure itself, plus as long again for long-exposure noise reduction (a dark
+    /// frame of the same length), on top of `base`. Bulb ends when the press is released, so it gets just `base`; with
+    /// no reading, assume the longest timed speed, 30 s.
+    public static func captureTimeout(shutter v: UInt64?, base: Double) -> Double {
+        guard let v else { return base + 2 * 30 }
+        if UInt32(truncatingIfNeeded: v) == 0 { return base }
+        return base + 2 * (shutterSeconds(v) ?? 30)
+    }
+
     /// ISO: low 24 bits the value, 0xFFFFFF = auto; bits 24-27 are a noise-reduction mode, 28-31 an extended flag.
     public static func iso(_ v: UInt64) -> String? {
         let raw = UInt32(truncatingIfNeeded: v)
