@@ -33,6 +33,9 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     /// A shutter press has been sent but the camera has not yet reported taking the photo.
     @Published var awaitingCapture = false
     @Published var stackOpen = false
+    /// Shows the dialog offering to turn off the camera's Long Exposure NR (asked once per launch).
+    @Published var offerLongExposureNROff = false
+    private var askedAboutLongExposureNR = false
     /// Photos delivered between the current (or last) stack's opening and closing markers; nil before the first stack.
     @Published var stackCount: Int?
     @Published var lastMessage = "" {
@@ -134,6 +137,12 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     // Connect/disconnect and shutter work runs on serial queues, never on an SDK callback thread.
     private let ctl = DispatchQueue(label: "camera.control")
     private let shutterQueue = DispatchQueue(label: "camera.shutter")
+    /// The camera's properties at the last `logPropertyChanges` (shutterQueue only).
+    private var propertySnapshot: [UInt32: UInt64] = [:]
+    /// Capture signals received, to tell whether one arrived after a given press.
+    private let captureCount = Locked(0)
+    /// Experiment (shutter test): tap the half-press once before each press's own half-press.
+    var tapHalfPressBeforeShot = false
     private let wantConnectedBox = Locked(true)
     fileprivate var wantConnected: Bool {
         get { wantConnectedBox.value }
@@ -505,16 +514,42 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         updatePendingState()
         let alreadyHeld = halfPressed
         let settle = halfPressSettleSeconds
+        let tap = tapHalfPressBeforeShot
         shutterQueue.async {
             do {
+                self.logPropertyChanges("before half-press")
+                if tap && !alreadyHeld {
+                    try self.bridge.setHalfPress(true)
+                    Thread.sleep(forTimeInterval: 0.3)
+                    try self.bridge.setHalfPress(false)
+                    Thread.sleep(forTimeInterval: 0.5)
+                    self.logPropertyChanges("after tap")
+                }
                 if !alreadyHeld {
                     try self.bridge.setHalfPress(true)
                     Thread.sleep(forTimeInterval: settle)
+                    self.logPropertyChanges("after half-press")
                 }
+                let capturesBefore = self.captureCount.value
                 try self.bridge.fullPress()
+                self.logPropertyChanges("after full press")
                 if !alreadyHeld {
                     Thread.sleep(forTimeInterval: 0.3)
                     try self.bridge.setHalfPress(false)
+                    self.logPropertyChanges("after release")
+                    // With Long Exposure NR on, the A7R V ignores every other press after a long exposure: it takes
+                    // the half and full press, then drops back to idle without exposing. A press after that always
+                    // works, so press once more.
+                    Thread.sleep(forTimeInterval: 1)
+                    if self.captureCount.value == capturesBefore && self.cameraLooksIdle() {
+                        Log.file.write("the camera ignored the press (idle again, no photo); pressing again")
+                        try self.bridge.setHalfPress(true)
+                        Thread.sleep(forTimeInterval: settle)
+                        try self.bridge.fullPress()
+                        Thread.sleep(forTimeInterval: 0.3)
+                        try self.bridge.setHalfPress(false)
+                        self.logPropertyChanges("after second press")
+                    }
                 }
                 // The commands were accepted; now the camera must confirm that it took the photo, which takes at
                 // least as long as the exposure.
@@ -538,6 +573,76 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         }
     }
 
+    // MARK: Long Exposure NR
+
+    /// SDK property code for Long Exposure NR: 1 off, 2 on.
+    private static let longExposureNRCode: UInt32 = 0x1f4
+
+    /// With Long Exposure NR on, the A7R V ignores every other remote press after a long exposure (the app presses
+    /// again when it sees that) and each long exposure takes twice as long. Offers to turn it off, once per launch.
+    private func checkLongExposureNR() {
+        guard !usesIsolatedDefaults else { return }  // a hardware test must not stop for a dialog
+        ctl.asyncAfter(deadline: .now() + 1) {
+            guard self.bridge.readAllProperties()[Self.longExposureNRCode] == 2 else { return }
+            DispatchQueue.main.async {
+                guard !self.askedAboutLongExposureNR else { return }
+                self.askedAboutLongExposureNR = true
+                Log.note("Long Exposure NR is on; asking whether to turn it off")
+                self.offerLongExposureNROff = true
+            }
+        }
+    }
+
+    func turnOffLongExposureNR() {
+        shutterQueue.async {
+            var problem: String?
+            do {
+                try self.bridge.setRawProperty(Self.longExposureNRCode, value: 1)
+                Thread.sleep(forTimeInterval: 1)  // the camera takes a moment to report the new value
+                let now = self.bridge.readAllProperties()[Self.longExposureNRCode]
+                if now != 1 { problem = "The camera did not turn Long Exposure NR off (it reports \(now.map { String($0) } ?? "nothing")). Turn it off in the camera's menu." }
+            } catch {
+                problem = "Could not turn Long Exposure NR off: \(error.localizedDescription)"
+            }
+            DispatchQueue.main.async {
+                if let problem { self.errorMessage = problem } else { self.lastMessage = "Turned off Long Exposure NR on the camera." }
+            }
+        }
+    }
+
+    /// True when the camera is back at rest: Camera Settings can be saved again (0x72a = 1) and exposure
+    /// compensation is no longer locked (its enable flag is 1). While it exposes, both stay locked.
+    /// Unknown (e.g. libgphoto2) counts as not idle. shutterQueue only.
+    private func cameraLooksIdle() -> Bool {
+        let props = bridge.readAllProperties()
+        return props[0x72a] == 1 && props[0x101 + CameraBridgeEnableFlagKey] == 1
+    }
+
+    /// For experiments (shutter test): read or set one camera property by SDK code. Blocking; not on the main thread
+    /// for long, as the camera answers quickly.
+    func cameraProperty(_ code: UInt32) -> UInt64? { bridge.readAllProperties()[code] }
+    func setCameraProperty(_ code: UInt32, value: UInt64) throws { try bridge.setRawProperty(code, value: value) }
+
+    /// Diagnosing presses the camera ignores: logs which camera properties changed since the last call (codes in hex,
+    /// as in the SDK's CrDeviceProperty.h; code + 0x10000000 is that property's enable flag). shutterQueue only.
+    private func logPropertyChanges(_ label: String) {
+        let now = bridge.readAllProperties()
+        guard !now.isEmpty else { return }
+        defer { propertySnapshot = now }
+        guard !propertySnapshot.isEmpty else {
+            // Settings that bear on long exposures: Auto Review (0x1dc, 0 = off) and Long Exposure NR (0x1f4, 1 off, 2 on).
+            let review = now[0x1dc].map { String($0, radix: 16) } ?? "-", nr = now[0x1f4].map { String($0, radix: 16) } ?? "-"
+            Log.file.write("props \(label): \(now.count) values; AutoReview=\(review) LongExposureNR=\(nr)")
+            return
+        }
+        let changed = Set(now.keys).union(propertySnapshot.keys).filter { now[$0] != propertySnapshot[$0] }.sorted()
+        let text = changed.map { code in
+            func v(_ x: UInt64?) -> String { x.map { String($0, radix: 16) } ?? "-" }
+            return String(format: "%x", code) + "=" + v(propertySnapshot[code]) + "→" + v(now[code])
+        }
+        Log.file.write("props \(label): " + (text.isEmpty ? "no change" : text.joined(separator: " ")))
+    }
+
     private func updatePendingState() {
         shotsInFlight = pending.count
         awaitingCapture = pending.contains { !$0.captured }
@@ -552,6 +657,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     /// Gives up on a shot that is still in the same state (not captured / captured but not delivered).
     private func expire(_ id: UUID, ifCaptured captured: Bool, message: String) {
         guard let shot = pending.first(where: { $0.id == id }), shot.captured == captured else { return }
+        if !captured { shutterQueue.async { self.logPropertyChanges("at capture timeout") } }
         remove(id)
         errorMessage = message
     }
@@ -652,6 +758,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
                 self.frameView.magnifierAvailable = magnifier
             }
             if let note = bridge.transferNote { DispatchQueue.main.async { self.lastMessage = note } }
+            checkLongExposureNR()
         }
         if newState == .disconnected {
             // The SDK gave up: tear down and start our own retry loop.
@@ -666,6 +773,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
 
     func cameraBackendDidCapture(_ bridge: CameraBackend) {
         Log.file.write("capture signal")
+        captureCount.value += 1
+        shutterQueue.async { self.logPropertyChanges("at capture signal") }
         DispatchQueue.main.async {
             if let i = self.pending.firstIndex(where: { !$0.captured }) {
                 self.pending[i].captured = true

@@ -76,6 +76,15 @@ typedef NS_ENUM(NSInteger, CameraBridgeState) {
 /// does not report are absent. Empty if not connected.
 - (NSDictionary<NSNumber *, NSNumber *> *)readExposure;
 
+/// Every property the camera reports, for diagnosing the shutter: the current value keyed by SDK property code,
+/// and the property's enable flag keyed by code + `CameraBridgeEnableFlagKey`. String properties are left out.
+/// Empty if not connected.
+- (NSDictionary<NSNumber *, NSNumber *> *)readAllProperties;
+
+/// Sets any property by SDK code, for experiments (e.g. the shutter test). The camera may refuse it later
+/// without an error here; read the property back to check.
+- (BOOL)setRawProperty:(uint32_t)code value:(uint64_t)value error:(NSError *_Nullable *_Nullable)error;
+
 /// The white balance, or nil if not connected or the camera does not report it.
 - (nullable CameraBridgeWhiteBalance *)readWhiteBalance;
 
@@ -103,6 +112,7 @@ typedef NS_ENUM(NSInteger, CameraBridgeState) {
 @end
 
 /// SDK property codes for `readExposure`, mirrored here so Swift need not import the C++ headers.
+extern const unsigned CameraBridgeEnableFlagKey;
 extern const unsigned CameraBridgePropFNumber;
 extern const unsigned CameraBridgePropShutterSpeed;
 extern const unsigned CameraBridgePropISO;

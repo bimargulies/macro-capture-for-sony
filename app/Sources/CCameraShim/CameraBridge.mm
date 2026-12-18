@@ -578,6 +578,46 @@ const unsigned CameraBridgePropExposureBias = SCRSDK::CrDeviceProperty_ExposureB
 const unsigned CameraBridgePropExposureProgram = SCRSDK::CrDeviceProperty_ExposureProgramMode;
 const unsigned CameraBridgePropMeteredManual = SCRSDK::CrDeviceProperty_MeteredManualLevel;
 
+const unsigned CameraBridgeEnableFlagKey = 0x10000000;
+
+- (NSDictionary<NSNumber *, NSNumber *> *)readAllProperties {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    std::shared_lock<std::shared_mutex> lock(_devLock);
+    if (!_dev || !_connected) {
+        return out;
+    }
+    CrInt32 n = 0;
+    SCRSDK::CrDeviceProperty *list = nullptr;
+    SCRSDK::CrError err = SCRSDK::GetDeviceProperties(_dev, &list, &n);
+    if (!err && list) {
+        for (CrInt32 i = 0; i < n; i++) {
+            if (list[i].GetValueType() == SCRSDK::CrDataType_STR) {
+                continue;
+            }
+            out[@(list[i].GetCode())] = @(list[i].GetCurrentValue());
+            out[@(list[i].GetCode() + CameraBridgeEnableFlagKey)] = @(static_cast<int>(list[i].GetPropertyEnableFlag()));
+        }
+    }
+    if (list) {
+        SCRSDK::ReleaseDeviceProperties(_dev, list);
+    }
+    return out;
+}
+
+- (BOOL)setRawProperty:(uint32_t)code value:(uint64_t)value error:(NSError **)outError {
+    std::shared_lock<std::shared_mutex> lock(_devLock);
+    NSString *problem = nil;
+    if (!_dev || !_connected) {
+        problem = @"Camera not connected";
+    } else if (SCRSDK::CrError e = [self setProperty:code value:value]) {
+        problem = [NSString stringWithFormat:@"Setting property 0x%x failed (0x%x)", code, e];
+    }
+    if (problem && outError) {
+        *outError = MakeError(problem);
+    }
+    return problem == nil;
+}
+
 - (NSDictionary<NSNumber *, NSNumber *> *)readExposure {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     std::shared_lock<std::shared_mutex> lock(_devLock);

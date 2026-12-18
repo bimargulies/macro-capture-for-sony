@@ -89,3 +89,81 @@ extension CameraModel {
         }
     }
 }
+
+extension CameraModel {
+    /// Hardware test for presses the camera ignores (`--shuttertest <folder> [count]`): `count` capture-mode presses
+    /// with the magnifier off, then `count` with it on, each waiting for the photo, at whatever exposure the camera
+    /// is set to. Photos go to `destination`. Prints one line per press and a summary; the app log has the property
+    /// changes around each press.
+    func runShutterTest(destination: URL, count: Int) {
+        Task { @MainActor in
+            func log(_ s: String) { print("SHUTTERTEST: \(s)"); Log.file.write("SHUTTERTEST: \(s)") }
+            func waitFor(_ timeout: Double, _ cond: () -> Bool) async -> Bool {
+                let end = Date().addingTimeInterval(timeout)
+                while Date() < end { if cond() { return true }; try? await Task.sleep(nanoseconds: 100_000_000) }
+                return false
+            }
+            func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+
+            try? FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            guard await waitFor(120, { self.state == .connected && !self.magnifierRatios.isEmpty }) else {
+                log("no connection"); NSApp.terminate(nil); return
+            }
+            await pause(2)
+            settings.mode = .capture
+            settings.destinationPath = destination.path
+            settings.photoDescription = "shutter test"
+            tapHalfPressBeforeShot = ProcessInfo.processInfo.environment["SHUTTERTEST_TAP"] == "1"
+            log("connected: \(exposureLine)\(tapHalfPressBeforeShot ? "; tapping the half-press before each press" : "")")
+
+            // SHUTTERTEST_LENR=off: turn Long Exposure NR (0x1f4: 1 off, 2 on) off for the test, then put it back.
+            let lenrCode: UInt32 = 0x1f4
+            let lenrBefore = cameraProperty(lenrCode)
+            if ProcessInfo.processInfo.environment["SHUTTERTEST_LENR"] == "off" {
+                do { try setCameraProperty(lenrCode, value: 1) } catch { log("could not turn Long Exposure NR off: \(error)") }
+                await pause(1)
+                log("Long Exposure NR was \(lenrBefore.map { String($0) } ?? "?"), now \(cameraProperty(lenrCode).map { String($0) } ?? "?")")
+            }
+            // SHUTTERTEST_GAPS="10,30,60": plain presses only, waiting that many seconds after each one in turn.
+            let gaps = (ProcessInfo.processInfo.environment["SHUTTERTEST_GAPS"] ?? "")
+                .split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            var results: [String] = []
+            for magnified in gaps.isEmpty ? [false, true] : [false] {
+                for n in 1...(gaps.isEmpty ? count : gaps.count + 1) {
+                    let label = "\(magnified ? "magnified" : "plain") \(n)"
+                    if magnified {
+                        setMagnifier(ratio: magnifierRatios[0])
+                        await pause(2)
+                    } else if magnifierRatio != 0 {
+                        setMagnifier(ratio: 0)
+                        await pause(2)
+                    }
+                    errorMessage = nil
+                    let start = Date()
+                    log("\(label): pressing (\(exposureLine))")
+                    shoot()
+                    // The press gives up by itself (see captureTimeoutSeconds), so this only guards against a hang.
+                    _ = await waitFor(200) { !self.awaitingCapture }
+                    let secs = String(format: "%.1f", Date().timeIntervalSince(start))
+                    let outcome = errorMessage == nil ? "fired after \(secs) s" : "DID NOT FIRE (\(secs) s): \(errorMessage!)"
+                    log("\(label): \(outcome)")
+                    results.append("\(label): \(errorMessage == nil ? "ok" : "MISSED")")
+                    _ = await waitFor(200) { self.shotsInFlight == 0 }
+                    let gap = gaps.isEmpty ? 3 : (n <= gaps.count ? gaps[n - 1] : 0)
+                    if !gaps.isEmpty && n <= gaps.count { log("waiting \(Int(gap)) s") }
+                    await pause(gap)
+                }
+            }
+            if magnifierRatio != 0 { setMagnifier(ratio: 0) }
+            if let lenrBefore, cameraProperty(lenrCode) != lenrBefore {
+                try? setCameraProperty(lenrCode, value: lenrBefore)
+                await pause(1)
+                log("Long Exposure NR put back to \(lenrBefore), reads \(cameraProperty(lenrCode).map { String($0) } ?? "?")")
+            }
+            log("summary: " + results.joined(separator: ", "))
+            log(results.allSatisfy { $0.hasSuffix("ok") } ? "PASS" : "FAIL")
+            await pause(1)
+            NSApp.terminate(nil)
+        }
+    }
+}

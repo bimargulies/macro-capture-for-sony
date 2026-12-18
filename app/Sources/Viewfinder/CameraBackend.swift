@@ -26,6 +26,11 @@ protocol CameraBackend: AnyObject {
     func setMagnifierRatio(_ ratio: UInt32, x: Int32, y: Int32) throws
     /// Keyed by the `CameraBridgeProp…` codes; missing properties are absent. Empty if not connected.
     func readExposure() -> [UInt32: UInt64]
+    /// Every property the camera reports, for diagnosing the shutter (see `CameraBridge.readAllProperties`).
+    /// Empty where the backend cannot list them.
+    func readAllProperties() -> [UInt32: UInt64]
+    /// Sets any property by SDK code, for experiments. Throws where the backend cannot.
+    func setRawProperty(_ code: UInt32, value: UInt64) throws
     func readWhiteBalance() -> WhiteBalance?
     func setWhiteBalanceMode(_ mode: UInt16) throws
     func setColorTemperature(_ kelvin: UInt16) throws
@@ -68,6 +73,10 @@ final class SonySDKBackend: NSObject, CameraBackend, CameraBridgeDelegate {
     func readExposure() -> [UInt32: UInt64] {
         Dictionary(uniqueKeysWithValues: bridge.readExposure().map { ($0.key.uint32Value, $0.value.uint64Value) })
     }
+    func readAllProperties() -> [UInt32: UInt64] {
+        Dictionary(uniqueKeysWithValues: bridge.readAllProperties().map { ($0.key.uint32Value, $0.value.uint64Value) })
+    }
+    func setRawProperty(_ code: UInt32, value: UInt64) throws { try bridge.setRawProperty(code, value: value) }
     func readWhiteBalance() -> WhiteBalance? {
         bridge.readWhiteBalance().map {
             WhiteBalance(mode: $0.mode, modes: $0.modes.map(\.uint16Value), modeSettable: $0.modeSettable,
@@ -128,6 +137,8 @@ final class AutoCameraBackend: CameraBackend, CameraBackendDelegate {
     func currentMagnifierRatio() -> Int32 { active.currentMagnifierRatio() }
     func setMagnifierRatio(_ ratio: UInt32, x: Int32, y: Int32) throws { try active.setMagnifierRatio(ratio, x: x, y: y) }
     func readExposure() -> [UInt32: UInt64] { active.readExposure() }
+    func readAllProperties() -> [UInt32: UInt64] { active.readAllProperties() }
+    func setRawProperty(_ code: UInt32, value: UInt64) throws { try active.setRawProperty(code, value: value) }
     func readWhiteBalance() -> WhiteBalance? { active.readWhiteBalance() }
     func setWhiteBalanceMode(_ mode: UInt16) throws { try active.setWhiteBalanceMode(mode) }
     func setColorTemperature(_ kelvin: UInt16) throws { try active.setColorTemperature(kelvin) }

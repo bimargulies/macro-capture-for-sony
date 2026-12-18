@@ -256,6 +256,14 @@ struct ContentView: View {
             .overlay(alignment: .topTrailing) { StatusPopup(model: model) }
         }
         .background(WindowPlacementAccessor())
+        .alert("Turn off Long Exposure NR?", isPresented: $model.offerLongExposureNROff) {
+            Button("Turn Off") { model.turnOffLongExposureNR() }
+            Button("Leave On", role: .cancel) {}
+        } message: {
+            Text("Long Exposure NR is on in the camera. With it on, the camera ignores every other press from this app "
+                 + "after a long exposure (the app presses again when that happens, which adds about 2 s), and each "
+                 + "exposure of 1 s or longer takes twice as long while the camera records a dark frame.")
+        }
     }
 
     private var captureTab: some View {
@@ -361,7 +369,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Stored properties initialize in order: this must stay above `model`, so a second copy exits before touching the SDK.
     private let singleInstance: Void = SingleInstance.enforce()
     private let logStarted: Void = Log.start()
-    let model = CameraModel(isolatedDefaults: CommandLine.arguments.contains("--autotest"))
+    let model = CameraModel(isolatedDefaults: CommandLine.arguments.contains("--autotest")
+                                || CommandLine.arguments.contains("--shuttertest"))
     private var sigSources: [DispatchSourceSignal] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -386,6 +395,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let argv = CommandLine.arguments
         if let i = argv.firstIndex(of: "--autotest"), i + 1 < argv.count {
             model.runAutoTest(destination: URL(fileURLWithPath: argv[i + 1], isDirectory: true))
+        }
+        // --shuttertest <folder> [count]: repeated presses at the camera's current exposure (see runShutterTest).
+        if let i = argv.firstIndex(of: "--shuttertest"), i + 1 < argv.count {
+            let count = i + 2 < argv.count ? Int(argv[i + 2]) ?? 3 : 3
+            model.runShutterTest(destination: URL(fileURLWithPath: argv[i + 1], isDirectory: true), count: max(1, count))
         }
 
         // Optional: --seconds N quits automatically (for scripted measurements).
