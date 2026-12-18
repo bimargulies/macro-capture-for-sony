@@ -1,4 +1,5 @@
 import AppKit
+import CaptureCore
 import ImageIO
 
 /// Shows the latest live-view frame in a CALayer. Frames arrive on the SDK thread;
@@ -146,6 +147,15 @@ final class FrameView: NSView {
         didSet { if showCropGuide != oldValue { updateMarkers() } }
     }
 
+    /// Where the 4x5 frame sits. Option-drag moves it, Option-double-click centres it; `onCropPositionChanged` reports
+    /// each change.
+    var cropPosition = CropPosition.centred {
+        didSet { if cropPosition != oldValue { updateMarkers() } }
+    }
+    var onCropPositionChanged: ((CropPosition) -> Void)?
+    /// The picture point under the mouse at the last step of an Option-drag of the 4x5 frame.
+    private var cropDrag: CGPoint?
+
     private func setUpMarkers() {
         for (l, c) in [(placedLayer, NSColor.systemGray), (hoverLayer, NSColor.orange)] {
             l.fillColor = nil
@@ -190,7 +200,7 @@ final class FrameView: NSView {
     }
 
     /// View vector (from the view centre) to image fractions 0...1.
-    private func imagePoint(_ p: NSPoint) -> CGPoint {
+    private func imagePoint(_ p: NSPoint, clamped: Bool = true) -> CGPoint {
         let a = CGFloat(quarterTurns) * .pi / 2
         let vx = p.x - bounds.midX, vy = p.y - bounds.midY
         let lx = vx * cos(a) - vy * sin(a)
@@ -198,8 +208,8 @@ final class FrameView: NSView {
         let odd = quarterTurns % 2 == 1
         let lw = odd ? bounds.height : bounds.width, lh = odd ? bounds.width : bounds.height
         let s = min(lw / imageSize.width, lh / imageSize.height)
-        return CGPoint(x: min(max(lx / (imageSize.width * s) + 0.5, 0), 1),
-                       y: min(max(-ly / (imageSize.height * s) + 0.5, 0), 1))
+        let f = CGPoint(x: lx / (imageSize.width * s) + 0.5, y: -ly / (imageSize.height * s) + 0.5)
+        return clamped ? CGPoint(x: min(max(f.x, 0), 1), y: min(max(f.y, 0), 1)) : f
     }
 
     /// Image fractions to a point in the view.
@@ -230,16 +240,18 @@ final class FrameView: NSView {
         return path
     }
 
-    /// The largest centred rectangle with sides 5:4 (long side along the picture's long side), in view points.
+    /// The 4x5 frame in picture fractions (0...1, origin top-left): the same rectangle the sidecar records.
+    private func cropRect() -> CGRect {
+        let r = RawGeometry.fourByFive(in: CGRect(origin: .zero, size: imageSize), at: cropPosition)
+        return CGRect(x: r.minX / imageSize.width, y: r.minY / imageSize.height,
+                      width: r.width / imageSize.width, height: r.height / imageSize.height)
+    }
+
+    /// The 4x5 frame (long side along the picture's long side), in view points.
     private func cropPath() -> CGPath {
-        let long: CGFloat = 5, short: CGFloat = 4
-        let landscape = imageSize.width >= imageSize.height
-        let aspect = landscape ? long / short : short / long   // width / height in picture pixels
-        var w = imageSize.width, h = w / aspect
-        if h > imageSize.height { h = imageSize.height; w = h * aspect }
-        let fx = w / imageSize.width / 2, fy = h / imageSize.height / 2
-        let corners = [CGPoint(x: 0.5 - fx, y: 0.5 - fy), CGPoint(x: 0.5 + fx, y: 0.5 - fy),
-                       CGPoint(x: 0.5 + fx, y: 0.5 + fy), CGPoint(x: 0.5 - fx, y: 0.5 + fy)].map(shownPoint)
+        let rect = cropRect()
+        let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                       CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)].map(shownPoint)
         let path = CGMutablePath()
         path.addLines(between: corners)
         path.closeSubpath()
@@ -270,6 +282,7 @@ final class FrameView: NSView {
             return
         }
         guard magnifierAvailable else { return }
+        guard cropDrag == nil else { return }
         if !magnified { FrameView.invisibleCursor.set() }
         hover = convert(event.locationInWindow, from: nil)
         updateMarkers()
@@ -283,6 +296,7 @@ final class FrameView: NSView {
         return hit !== self && !hit.isDescendant(of: self)
     }
     override func mouseDragged(with event: NSEvent) {
+        if let last = cropDrag { moveCrop(from: last, to: pictureFraction(convert(event.locationInWindow, from: nil))); return }
         guard !magnifierAvailable else { mouseMoved(with: event); return }
         guard !covered, zoom > 1, let start = dragStart else { return }
         let p = convert(event.locationInWindow, from: nil)
@@ -290,12 +304,21 @@ final class FrameView: NSView {
         dragStart = p
     }
     override func mouseUp(with event: NSEvent) {
+        if cropDrag != nil { cropDrag = nil; window?.invalidateCursorRects(for: self) }
         if dragStart != nil { dragStart = nil; window?.invalidateCursorRects(for: self) }
     }
     override func mouseExited(with event: NSEvent) { hover = nil; updateMarkers() }
 
     override func mouseDown(with event: NSEvent) {
         guard !covered else { return }
+        if event.modifierFlags.contains(.option) && showCropGuide && !magnified {
+            if event.clickCount == 2 { setCropPosition(.centred); cropDrag = nil; return }
+            cropDrag = pictureFraction(convert(event.locationInWindow, from: nil))
+            hover = nil
+            updateMarkers()
+            NSCursor.closedHand.set()
+            return
+        }
         guard magnifierAvailable else {
             // Drag to pan; double-click returns to the whole picture.
             if event.clickCount == 2 { setZoom(1); return }
@@ -330,6 +353,31 @@ final class FrameView: NSView {
         default:
             break
         }
+    }
+
+    /// A view point to picture fractions (origin top-left), allowing for zoom and rotation. Not clamped, so a drag
+    /// past the picture's edge still moves things.
+    private func pictureFraction(_ p: NSPoint) -> CGPoint {
+        let c = NSPoint(x: bounds.midX, y: bounds.midY), pos = zoom == 1 ? c : zoomedPosition()
+        let q = NSPoint(x: c.x + (p.x - pos.x) / zoom, y: c.y + (p.y - pos.y) / zoom)
+        return imagePoint(q, clamped: false)
+    }
+
+    /// Option-drag of the 4x5 frame: move it with the mouse, within the picture.
+    private func moveCrop(from last: CGPoint, to now: CGPoint) {
+        let r = cropRect()
+        let slackX = 1 - r.width, slackY = 1 - r.height
+        var p = cropPosition
+        if slackX > 1e-6 { p.x += (now.x - last.x) / slackX }
+        if slackY > 1e-6 { p.y += (now.y - last.y) / slackY }
+        cropDrag = now
+        setCropPosition(CropPosition(x: p.x, y: p.y))
+    }
+
+    private func setCropPosition(_ p: CropPosition) {
+        guard p != cropPosition else { return }
+        cropPosition = p
+        onCropPositionChanged?(p)
     }
 
     override func layout() {

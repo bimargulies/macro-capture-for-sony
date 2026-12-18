@@ -37,8 +37,13 @@ final class StagedRecoveryTests: XCTestCase {
     func testCropChoiceRoundTripsAndOldRecordsGetTheCameraCrop() throws {
         let store = StagedRecovery(staging: staging)
         let arw = try photo("SHOT2.ARW", "2026:11:22 16:00:00")
-        store.remember(ShotContext(mode: .capture, destination: dest, description: "", crop: .fourByFive), for: arw)
-        XCTAssertEqual(store.context(for: arw)?.crop, .fourByFive)
+        let moved = CropChoice.fourByFive(CropPosition(x: 0.2, y: 0.5))
+        store.remember(ShotContext(mode: .capture, destination: dest, description: "", crop: moved), for: arw)
+        XCTAssertEqual(store.context(for: arw)?.crop, moved)
+        // A record from before the frame could be moved is centred.
+        let unplaced = #"{"mode":"capture","destination":"/tmp","description":"d","crop":"fourByFive"}"#
+        try Data(unplaced.utf8).write(to: staging.appendingPathComponent(".SHOT2.ARW.context.json"))
+        XCTAssertEqual(store.context(for: arw)?.crop, .fourByFiveCentred)
         // A record written before crops were recorded.
         let old = #"{"mode":"capture","destination":"/tmp","description":"d"}"#
         try Data(old.utf8).write(to: staging.appendingPathComponent(".SHOT2.ARW.context.json"))

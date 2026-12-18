@@ -11,8 +11,11 @@ public struct StagedRecovery: Sendable {
         var mode: String
         var destination: String?
         var description: String
-        /// Missing in records written before crops were recorded; those get the camera's crop.
+        /// "camera" or "fourByFive". Missing in records written before crops were recorded; those get the camera's crop.
         var crop: String?
+        /// Where the 4x5 frame sat. Missing in older records, which get it centred.
+        var cropX: Double?
+        var cropY: Double?
     }
 
     private func contextURL(for arw: URL) -> URL {
@@ -27,8 +30,9 @@ public struct StagedRecovery: Sendable {
     }
 
     public func remember(_ context: ShotContext, for arw: URL) {
-        let record = Record(mode: context.mode.rawValue, destination: context.destination?.path, description: context.description,
-                            crop: context.crop.rawValue)
+        var record = Record(mode: context.mode.rawValue, destination: context.destination?.path, description: context.description,
+                            crop: "camera")
+        if case .fourByFive(let p) = context.crop { record.crop = "fourByFive"; record.cropX = p.x; record.cropY = p.y }
         guard let data = try? JSONEncoder().encode(record) else { return }
         try? data.write(to: contextURL(for: arw), options: .atomic)
     }
@@ -39,7 +43,12 @@ public struct StagedRecovery: Sendable {
               let record = try? JSONDecoder().decode(Record.self, from: data),
               let mode = CaptureMode(rawValue: record.mode) else { return nil }
         return ShotContext(mode: mode, destination: record.destination.map { URL(fileURLWithPath: $0, isDirectory: true) },
-                           description: record.description, crop: record.crop.flatMap(CropChoice.init(rawValue:)) ?? .camera)
+                           description: record.description, crop: Self.crop(of: record))
+    }
+
+    private static func crop(of record: Record) -> CropChoice {
+        guard record.crop == "fourByFive" else { return .camera }
+        return .fourByFive(CropPosition(x: record.cropX ?? 0.5, y: record.cropY ?? 0.5))
     }
 
     public func forget(_ arw: URL) {

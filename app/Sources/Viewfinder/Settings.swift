@@ -18,6 +18,11 @@ final class AppSettings: ObservableObject {
     /// Shows a 4x5 crop frame on the live view. Remembered.
     @Published var showCropGuide: Bool { didSet { defaults.set(showCropGuide, forKey: "showCropGuide") } }
 
+    /// Where the 4x5 frame sits in the picture (see `CropPosition`). Remembered.
+    @Published var cropPosition: CropPosition {
+        didSet { defaults.set(cropPosition.x, forKey: "cropPositionX"); defaults.set(cropPosition.y, forKey: "cropPositionY") }
+    }
+
     /// Shows the live view's frame rate, latency, decode time and dropped frames at the bottom right. Off by default;
     /// the numbers are always measured, so turning it on needs no restart.
     @Published var showLiveViewStats: Bool { didSet { defaults.set(showLiveViewStats, forKey: "showLiveViewStats") } }
@@ -31,6 +36,8 @@ final class AppSettings: ObservableObject {
         rotation = ((defaults.integer(forKey: "rotation") % 4) + 4) % 4
         showLiveViewStats = defaults.bool(forKey: "showLiveViewStats")
         showCropGuide = defaults.bool(forKey: "showCropGuide")
+        cropPosition = CropPosition(x: defaults.object(forKey: "cropPositionX") as? Double ?? 0.5,
+                                    y: defaults.object(forKey: "cropPositionY") as? Double ?? 0.5)
     }
 
     var destinationURL: URL? {

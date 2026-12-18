@@ -164,6 +164,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         frameView.onMagnifiedClick = { [weak self] in self?.toggleMagnifierPower() }
         frameView.onMagnifiedDoubleClick = { [weak self] in self?.setMagnifier(ratio: 0) }
         frameView.onZoomChanged = { [weak self] z in self?.viewZoom = z }
+        frameView.onCropPositionChanged = { [weak self] p in self?.settings.cropPosition = p }
         frameView.onDisplayed = { [weak self] latency, decode, size in self?.record(latency, decode, size) }
         try? FileManager.default.createDirectory(at: AppFolders.staging, withIntermediateDirectories: true)
         viewer.reload()
@@ -464,7 +465,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     // MARK: Shutter
 
     /// The crop a photo taken now gets in its sidecar: the 4x5 frame while it is showing, else the camera's own.
-    private var cropChoice: CropChoice { settings.showCropGuide ? .fourByFive : .camera }
+    private var cropChoice: CropChoice { settings.showCropGuide ? .fourByFive(settings.cropPosition) : .camera }
 
     /// Hold (true) or release (false) the half-press, like the physical button.
     func setHalfPress(_ pressed: Bool) {

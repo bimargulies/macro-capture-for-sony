@@ -1,11 +1,27 @@
 import Foundation
 
+/// Where the 4x5 frame sits inside the camera's crop, along each axis: 0 at the left (or top) edge, 1 at the right
+/// (or bottom), 0.5 centred. The frame fills the area along one axis, so only the other one has room to move.
+/// Measured on the unrotated picture, which runs the same way as the sensor.
+public struct CropPosition: Equatable, Sendable {
+    public var x: Double, y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = min(max(x, 0), 1); self.y = min(max(y, 0), 1)
+    }
+
+    public static let centred = CropPosition(x: 0.5, y: 0.5)
+}
+
 /// Which crop a delivered photo's sidecar records, decided at the shutter press.
-public enum CropChoice: String, Sendable {
+public enum CropChoice: Equatable, Sendable {
     /// The camera's own aspect-ratio crop (e.g. 4:3), or none when the camera records the whole sensor.
     case camera
-    /// The viewfinder's 4x5 frame: the largest centred 5:4 rectangle inside the camera's crop.
-    case fourByFive
+    /// The viewfinder's 4x5 frame: the largest 5:4 rectangle inside the camera's crop, placed at `position`.
+    case fourByFive(CropPosition)
+
+    /// The 4x5 frame, centred.
+    public static let fourByFiveCentred = CropChoice.fourByFive(.centred)
 }
 
 /// A crop as Camera Raw and Lightroom store it (`crs:CropTop` and so on): fractions 0...1 of the raw image's
@@ -53,18 +69,19 @@ public struct RawGeometry: Equatable, Sendable {
         switch choice {
         case .camera:
             return camera == defaultCrop ? nil : fractions(of: camera)
-        case .fourByFive:
-            return fractions(of: Self.fourByFive(in: camera))
+        case .fourByFive(let position):
+            return fractions(of: Self.fourByFive(in: camera, at: position))
         }
     }
 
-    /// The largest centred rectangle with sides 5:4, its long side along the area's long side. The same
-    /// rectangle as the viewfinder's frame, which is drawn on the unrotated picture.
-    static func fourByFive(in area: CGRect) -> CGRect {
+    /// The largest rectangle with sides 5:4, its long side along the area's long side, placed in the room left over
+    /// according to `position`. The same rectangle as the viewfinder's frame, which is drawn on the unrotated picture.
+    public static func fourByFive(in area: CGRect, at position: CropPosition = .centred) -> CGRect {
         let aspect: CGFloat = area.width >= area.height ? 5.0 / 4.0 : 4.0 / 5.0  // width / height
         var w = area.width, h = w / aspect
         if h > area.height { h = area.height; w = h * aspect }
-        return CGRect(x: area.midX - w / 2, y: area.midY - h / 2, width: w, height: h)
+        return CGRect(x: area.minX + (area.width - w) * position.x, y: area.minY + (area.height - h) * position.y,
+                      width: w, height: h)
     }
 
     private func fractions(of r: CGRect) -> RawCrop {

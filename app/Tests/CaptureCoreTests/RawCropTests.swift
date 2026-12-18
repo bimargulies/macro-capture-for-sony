@@ -20,17 +20,26 @@ final class RawCropTests: XCTestCase {
 
     func testFourByFiveIsTheLargestCentredFiveByFourInsideTheCameraCrop() throws {
         // 7920 x 6336 (5:4), centred in the 8448-wide 4:3 area: starts 528 + 264 = 792 px in.
-        try assertCrop(a7rv4x3.crop(.fourByFive), top: 0, left: 792.0 / 9504, bottom: 1, right: 8712.0 / 9504)
+        try assertCrop(a7rv4x3.crop(.fourByFiveCentred), top: 0, left: 792.0 / 9504, bottom: 1, right: 8712.0 / 9504)
     }
 
     func testWholeSensorMeansNoCameraCropAndAFourByFiveInsideTheWholeSensor() throws {
         let full = try XCTUnwrap(RawGeometry(defaultOrigin: "32 20", defaultSize: "9504 6336", cameraOrigin: "-", cameraSize: "-"))
         XCTAssertNil(full.cameraCrop)
         XCTAssertNil(full.crop(.camera))
-        try assertCrop(full.crop(.fourByFive), top: 0, left: 792.0 / 9504, bottom: 1, right: 8712.0 / 9504)
+        try assertCrop(full.crop(.fourByFiveCentred), top: 0, left: 792.0 / 9504, bottom: 1, right: 8712.0 / 9504)
         // A camera crop that is the whole default area is no crop either.
         let same = RawGeometry(defaultCrop: full.defaultCrop, cameraCrop: full.defaultCrop)
         XCTAssertNil(same.crop(.camera))
+    }
+
+    func testFourByFiveCanSitAnywhereAlongTheRoomLeftOver() throws {
+        // 7920 wide inside the 8448-wide 4:3 area leaves 528 px: all of it on the right at 0, on the left at 1.
+        try assertCrop(a7rv4x3.crop(.fourByFive(CropPosition(x: 0, y: 0.5))), top: 0, left: 528.0 / 9504, bottom: 1, right: 8448.0 / 9504)
+        try assertCrop(a7rv4x3.crop(.fourByFive(CropPosition(x: 1, y: 0.5))), top: 0, left: 1056.0 / 9504, bottom: 1, right: 8976.0 / 9504)
+        // The frame fills the height, so a vertical position changes nothing; out-of-range values are clamped.
+        try assertCrop(a7rv4x3.crop(.fourByFive(CropPosition(x: 0.5, y: 0))), top: 0, left: 792.0 / 9504, bottom: 1, right: 8712.0 / 9504)
+        XCTAssertEqual(CropPosition(x: -1, y: 2), CropPosition(x: 0, y: 1))
     }
 
     func testFourByFiveInASquareCameraCropIsLimitedByTheWidth() throws {
@@ -38,7 +47,7 @@ final class RawCropTests: XCTestCase {
         let square = RawGeometry(defaultCrop: CGRect(x: 32, y: 20, width: 9504, height: 6336),
                                  cameraCrop: CGRect(x: 32 + 1584, y: 20, width: 6336, height: 6336))
         try assertCrop(square.crop(.camera), top: 0, left: 1584.0 / 9504, bottom: 1, right: 7920.0 / 9504)
-        try assertCrop(square.crop(.fourByFive), top: 0.1, left: 1584.0 / 9504, bottom: 0.9, right: 7920.0 / 9504)
+        try assertCrop(square.crop(.fourByFiveCentred), top: 0.1, left: 1584.0 / 9504, bottom: 0.9, right: 7920.0 / 9504)
     }
 
     func testFourByFiveInAPortraitAreaIsPortrait() {
@@ -58,7 +67,7 @@ final class RawCropTests: XCTestCase {
         let tool = try XCTUnwrap(ExifTool.locate(bundledResources: nil), "ExifTool is required for this test")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("crop-\(UUID().uuidString).xmp")
         defer { try? FileManager.default.removeItem(at: url) }
-        let data = XMPSidecar.make(description: "café", crop: a7rv4x3.crop(.fourByFive))
+        let data = XMPSidecar.make(description: "café", crop: a7rv4x3.crop(.fourByFiveCentred))
         XCTAssertTrue(XMLParser(data: data).parse())
         try data.write(to: url)
         let out = try await tool.run(["-n", "-f", "-p",
