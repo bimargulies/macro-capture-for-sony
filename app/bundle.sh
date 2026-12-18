@@ -14,6 +14,8 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks/CrAdapter"
 cp "$BIN" "$APP/Contents/MacOS/Viewfinder"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"  # drawn by Resources/make-icon.swift
 # Sony SDK libraries: main dylibs in Frameworks, adapters in Frameworks/CrAdapter.
 cp sdk/external/crsdk/*.dylib "$APP/Contents/Frameworks/"
 cp sdk/external/crsdk/CrAdapter/*.dylib "$APP/Contents/Frameworks/CrAdapter/"
