@@ -158,6 +158,11 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
                              defaults: isolatedDefaults ? UserDefaults(suiteName: "capture-viewfinder-autotest")! : .standard)
         super.init()
         lastCameraTime = settings.lastCameraTime
+        // Carry on with a stack a previous run left open (its opening marker is already in the destination).
+        stackOpen = settings.stackOpen
+        countingStack = stackOpen
+        stackCount = settings.stackCount
+        if stackOpen { Log.note("a stack was left open by the previous run (\(stackCount ?? 0) photo(s) so far); carrying on with it") }
         bridge.delegate = self
         // A click only marks the spot; choosing a magnification then centres on it.
         frameView.onClick = { [weak self] p in self?.magnifierCenter = p }
@@ -570,7 +575,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         drainMarkers()
     }
 
-    /// Writes one marker without changing the app's stack state, e.g. to close a stack left open across a restart.
+    /// Writes one marker without changing the app's stack state, to bring the importer back in step with the app
+    /// (e.g. a stack left open by a run from before the app remembered open stacks, or a marker deleted by hand).
     /// The importer pairs markers, so this flips whatever state it is in.
     func writeForcedMarker() {
         guard settings.destinationURL != nil else {
@@ -604,8 +610,13 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
                 await MainActor.run {
                     self.lastMessage = "Wrote \(request.rawValue) marker \(url.lastPathComponent)"
                     switch request {
-                    case .opening: self.countingStack = true
-                    case .closing: self.countingStack = false
+                    case .opening:
+                        self.countingStack = true
+                        self.settings.stackOpen = true
+                        self.settings.stackCount = 0
+                    case .closing:
+                        self.countingStack = false
+                        self.settings.stackOpen = false
                     case .forced: break
                     }
                     self.drainMarkers()
@@ -710,7 +721,10 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
                     }
                     if let warning = result.warning { self.errorMessage = warning }
                     self.lastDelivered = result.url
-                    if self.countingStack && result.mode == .capture { self.stackCount = (self.stackCount ?? 0) + 1 }
+                    if self.countingStack && result.mode == .capture {
+                        self.stackCount = (self.stackCount ?? 0) + 1
+                        self.settings.stackCount = self.stackCount
+                    }
                     if result.mode == .exploring { self.viewer.reload(selecting: result.url.lastPathComponent) }
                     if showInViewer && !self.halfPressed { self.showViewer = true }
                     self.lastMessage = (result.mode == .capture ? "Saved " : "Explored ") + result.url.lastPathComponent

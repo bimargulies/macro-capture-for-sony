@@ -50,6 +50,19 @@ final class AppSettings: ObservableObject {
         get { (defaults.object(forKey: "lastCameraTimeMs") as? Int64).map { NaiveTime(milliseconds: $0) } }
         set { defaults.set(newValue?.milliseconds, forKey: "lastCameraTimeMs") }
     }
+
+    /// Whether the last opening or closing marker written was an opening one: a stack is open in the destination.
+    /// Remembered so that a restart in mid-stack carries on with it.
+    var stackOpen: Bool {
+        get { defaults.bool(forKey: "stackOpen") }
+        set { defaults.set(newValue, forKey: "stackOpen") }
+    }
+
+    /// Photos delivered into the current (or last) stack; nil before the first stack. Remembered with `stackOpen`.
+    var stackCount: Int? {
+        get { defaults.object(forKey: "stackCount") as? Int }
+        set { defaults.set(newValue, forKey: "stackCount") }
+    }
 }
 
 /// Folders the app owns.
