@@ -13,7 +13,8 @@ FOUNDATION_EXTERN void CameraBridgeSetLogFunction(CameraBridgeLogFunction _Nulla
 
 typedef NS_ENUM(NSInteger, CameraBridgeState) {
     CameraBridgeStateConnected,
-    /// The SDK lost the camera (e.g. powered off) and is trying to reconnect by itself.
+    /// The SDK lost the camera (e.g. powered off) and is trying to reconnect by itself. Only with the SDK's
+    /// reconnect on (CAM_SDK_RECONNECT=1); the app also uses it for "connecting".
     CameraBridgeStateReconnecting,
     /// The SDK gave up or reported an error; the owner should tear down and reconnect.
     CameraBridgeStateDisconnected,

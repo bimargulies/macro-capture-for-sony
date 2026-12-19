@@ -333,10 +333,17 @@ public:
 
     std::future<void> f = [self armSignal];
 
+    // The SDK's own reconnect is off: twice on 2026-12-19 the app crashed inside the SDK's libusb while it was
+    // reconnecting after the camera dropped (see PLAN.md). With it off, a drop reports OnDisconnected/OnError and the
+    // app tears the session down and connects afresh. CAM_SDK_RECONNECT=1 turns the SDK's reconnect back on.
+    const char *sdkReconnect = getenv("CAM_SDK_RECONNECT");
+    bool reconnect = sdkReconnect && strcmp(sdkReconnect, "1") == 0;
+    WallLog("connecting with SDK reconnect %s", reconnect ? "ON" : "OFF");
     TLOG("calling Connect");
     {
         std::unique_lock<std::shared_mutex> lock(_devLock);
-        err = SCRSDK::Connect(info, &_cb, &_dev, SCRSDK::CrSdkControlMode_Remote, SCRSDK::CrReconnecting_ON);
+        err = SCRSDK::Connect(info, &_cb, &_dev, SCRSDK::CrSdkControlMode_Remote,
+                              reconnect ? SCRSDK::CrReconnecting_ON : SCRSDK::CrReconnecting_OFF);
     }
     if (err) {
         [self disarmSignal];

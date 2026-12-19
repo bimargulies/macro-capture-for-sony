@@ -12,6 +12,13 @@ final class Locked<T> {
         get { lock.lock(); defer { lock.unlock() }; return stored }
         set { lock.lock(); stored = newValue; lock.unlock() }
     }
+    /// Stores `newValue` and returns the value it replaced, in one step.
+    func exchange(_ newValue: T) -> T {
+        lock.lock(); defer { lock.unlock() }
+        let old = stored
+        stored = newValue
+        return old
+    }
 }
 
 /// A shutter press whose photo has not been delivered yet.
@@ -153,6 +160,9 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     /// True while the camera is connected; safe to read from any queue (unlike `state`, which is main-thread only).
     private let connectedBox = Locked(false)
     private var recovering = false
+    /// Set while a teardown after a lost camera is queued: the SDK reports one drop more than once (OnError, then
+    /// OnDisconnected), and a second teardown would close the session the first one reopened.
+    private let teardownQueued = Locked(false)
 
     /// `isolatedDefaults`: use a throwaway preferences suite (for `--autotest`).
     init(isolatedDefaults: Bool = false) {
@@ -780,11 +790,14 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
             checkLongExposureNR()
         }
         if newState == .disconnected {
-            // The SDK gave up: tear down and start our own retry loop.
+            // The camera dropped (the SDK's own reconnect is off) or the SDK gave up: tear down and start our own
+            // retry loop.
+            guard !teardownQueued.exchange(true) else { return }
             ctl.async {
-                guard self.wantConnected, !self.recovering else { return }
+                guard self.wantConnected, !self.recovering else { self.teardownQueued.value = false; return }
                 Thread.sleep(forTimeInterval: 2)
                 self.bridge.disconnect()
+                self.teardownQueued.value = false  // the old session is gone; later reports are about a new one
                 self.connectLoop()
             }
         }
