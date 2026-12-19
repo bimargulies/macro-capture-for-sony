@@ -360,6 +360,7 @@ final class GPhotoBackend: CameraBackend {
     }
 
     func readExposure() -> [UInt32: UInt64] { exposureBox.value }
+    func readBattery() -> [UInt32: UInt64] { [:] }
     func readAllProperties() -> [UInt32: UInt64] { [:] }
     func setRawProperty(_ code: UInt32, value: UInt64) throws { throw GPhotoError("Not supported with libgphoto2.") }
     func readWhiteBalance() -> WhiteBalance? { whiteBalanceBox.value }

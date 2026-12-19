@@ -300,6 +300,9 @@ struct ContentView: View {
                 if !model.exposureLine.isEmpty {
                     Text(model.exposureLine).font(.system(.body, design: .monospaced)).padding(.leading, 12)
                 }
+                if let battery = model.battery {
+                    Text(battery.text).foregroundColor(battery.low ? .red : .primary).padding(.leading, 12)
+                }
                 Spacer()
                 if settings.showLiveViewStats {
                     Text(model.statsLine).font(.system(.caption, design: .monospaced))

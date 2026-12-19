@@ -577,6 +577,8 @@ const unsigned CameraBridgePropISO = SCRSDK::CrDeviceProperty_IsoSensitivity;
 const unsigned CameraBridgePropExposureBias = SCRSDK::CrDeviceProperty_ExposureBiasCompensation;
 const unsigned CameraBridgePropExposureProgram = SCRSDK::CrDeviceProperty_ExposureProgramMode;
 const unsigned CameraBridgePropMeteredManual = SCRSDK::CrDeviceProperty_MeteredManualLevel;
+const unsigned CameraBridgePropBatteryRemain = SCRSDK::CrDeviceProperty_BatteryRemain;
+const unsigned CameraBridgePropBatteryLevel = SCRSDK::CrDeviceProperty_BatteryLevel;
 
 const unsigned CameraBridgeEnableFlagKey = 0x10000000;
 
@@ -644,6 +646,27 @@ const unsigned CameraBridgeEnableFlagKey = 0x10000000;
             if (list[i].GetCode() == CameraBridgePropMeteredManual && !list[i].IsGetEnableCurrentValue()) {
                 continue;
             }
+            out[@(list[i].GetCode())] = @(list[i].GetCurrentValue());
+        }
+    }
+    if (list) {
+        SCRSDK::ReleaseDeviceProperties(_dev, list);
+    }
+    return out;
+}
+
+- (NSDictionary<NSNumber *, NSNumber *> *)readBattery {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    std::shared_lock<std::shared_mutex> lock(_devLock);
+    if (!_dev || !_connected) {
+        return out;
+    }
+    CrInt32u codes[] = {CameraBridgePropBatteryRemain, CameraBridgePropBatteryLevel};
+    CrInt32 n = 0;
+    SCRSDK::CrDeviceProperty *list = nullptr;
+    SCRSDK::CrError err = SCRSDK::GetSelectDeviceProperties(_dev, static_cast<CrInt32>(std::size(codes)), codes, &list, &n);
+    if (!err && list) {
+        for (CrInt32 i = 0; i < n; i++) {
             out[@(list[i].GetCode())] = @(list[i].GetCurrentValue());
         }
     }

@@ -76,6 +76,10 @@ typedef NS_ENUM(NSInteger, CameraBridgeState) {
 /// does not report are absent. Empty if not connected.
 - (NSDictionary<NSNumber *, NSNumber *> *)readExposure;
 
+/// The battery properties as raw SDK values, keyed by `CameraBridgePropBatteryRemain` and
+/// `CameraBridgePropBatteryLevel`. Properties the camera does not report are absent. Empty if not connected.
+- (NSDictionary<NSNumber *, NSNumber *> *)readBattery;
+
 /// Every property the camera reports, for diagnosing the shutter: the current value keyed by SDK property code,
 /// and the property's enable flag keyed by code + `CameraBridgeEnableFlagKey`. String properties are left out.
 /// Empty if not connected.
@@ -119,5 +123,7 @@ extern const unsigned CameraBridgePropISO;
 extern const unsigned CameraBridgePropExposureBias;
 extern const unsigned CameraBridgePropExposureProgram;
 extern const unsigned CameraBridgePropMeteredManual;
+extern const unsigned CameraBridgePropBatteryRemain;
+extern const unsigned CameraBridgePropBatteryLevel;
 
 NS_ASSUME_NONNULL_END

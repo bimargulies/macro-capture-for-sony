@@ -68,6 +68,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
 
     /// Bottom-line exposure readout: shutter, aperture, ISO, manual meter ("MM -0.7", as the camera shows it), compensation.
     @Published var exposureLine = ""
+    /// The camera's battery, re-read every few seconds; nil while unknown or not connected.
+    @Published var battery: BatteryText.Reading?
 
     /// The camera's white balance; nil when not connected or not reported.
     @Published var whiteBalance: WhiteBalance?
@@ -389,6 +391,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     private let exposureQueue = DispatchQueue(label: "camera.exposure")
     private var exposureLogged = false
     private var whiteBalanceLogged: WhiteBalance?  // exposureQueue only
+    private var batteryTicks = 0  // exposureQueue only
+    private var batteryLogged: BatteryText.Reading?  // exposureQueue only
 
     /// Reads the exposure settings twice a second while connected.
     private func startExposureWatch() {
@@ -406,13 +410,28 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
                     self.whiteBalanceLogged = wb
                     Log.note("white balance: \(wb)")
                 }
+                // The battery changes slowly: read it on the first tick and then every 10 s (20 ticks).
+                var battery: BatteryText.Reading??
+                if self.batteryTicks % 20 == 0 {
+                    let raw = self.bridge.readBattery()
+                    let reading = BatteryText.reading(remain: raw[CameraBridgePropBatteryRemain], level: raw[CameraBridgePropBatteryLevel])
+                    if reading != self.batteryLogged {
+                        self.batteryLogged = reading
+                        Log.note("battery: \(reading?.text ?? "unknown") (raw " + raw.map { String(format: "0x%x=0x%llx", $0.key, $0.value) }.sorted().joined(separator: " ") + ")")
+                    }
+                    battery = .some(reading)
+                }
+                self.batteryTicks += 1
                 DispatchQueue.main.async {
                     if self.exposureLine != line { self.exposureLine = line }
+                    if let battery, self.battery != battery { self.battery = battery }
                     self.showWhiteBalance(wb)
                 }
             } else {
+                self.batteryTicks = 0
                 DispatchQueue.main.async {
                     if !self.exposureLine.isEmpty { self.exposureLine = "" }
+                    if self.battery != nil { self.battery = nil }
                     self.whiteBalanceWanted = nil
                     self.showWhiteBalance(nil)
                 }

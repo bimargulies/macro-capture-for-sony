@@ -26,6 +26,9 @@ protocol CameraBackend: AnyObject {
     func setMagnifierRatio(_ ratio: UInt32, x: Int32, y: Int32) throws
     /// Keyed by the `CameraBridgeProp…` codes; missing properties are absent. Empty if not connected.
     func readExposure() -> [UInt32: UInt64]
+    /// Keyed by `CameraBridgePropBatteryRemain` and `CameraBridgePropBatteryLevel`; empty if not connected or where
+    /// the backend cannot read them.
+    func readBattery() -> [UInt32: UInt64]
     /// Every property the camera reports, for diagnosing the shutter (see `CameraBridge.readAllProperties`).
     /// Empty where the backend cannot list them.
     func readAllProperties() -> [UInt32: UInt64]
@@ -72,6 +75,9 @@ final class SonySDKBackend: NSObject, CameraBackend, CameraBridgeDelegate {
     func setMagnifierRatio(_ ratio: UInt32, x: Int32, y: Int32) throws { try bridge.setMagnifierRatio(ratio, x: x, y: y) }
     func readExposure() -> [UInt32: UInt64] {
         Dictionary(uniqueKeysWithValues: bridge.readExposure().map { ($0.key.uint32Value, $0.value.uint64Value) })
+    }
+    func readBattery() -> [UInt32: UInt64] {
+        Dictionary(uniqueKeysWithValues: bridge.readBattery().map { ($0.key.uint32Value, $0.value.uint64Value) })
     }
     func readAllProperties() -> [UInt32: UInt64] {
         Dictionary(uniqueKeysWithValues: bridge.readAllProperties().map { ($0.key.uint32Value, $0.value.uint64Value) })
@@ -137,6 +143,7 @@ final class AutoCameraBackend: CameraBackend, CameraBackendDelegate {
     func currentMagnifierRatio() -> Int32 { active.currentMagnifierRatio() }
     func setMagnifierRatio(_ ratio: UInt32, x: Int32, y: Int32) throws { try active.setMagnifierRatio(ratio, x: x, y: y) }
     func readExposure() -> [UInt32: UInt64] { active.readExposure() }
+    func readBattery() -> [UInt32: UInt64] { active.readBattery() }
     func readAllProperties() -> [UInt32: UInt64] { active.readAllProperties() }
     func setRawProperty(_ code: UInt32, value: UInt64) throws { try active.setRawProperty(code, value: value) }
     func readWhiteBalance() -> WhiteBalance? { active.readWhiteBalance() }
