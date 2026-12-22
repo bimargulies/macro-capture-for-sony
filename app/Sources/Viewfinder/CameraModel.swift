@@ -21,6 +21,12 @@ final class Locked<T> {
     }
 }
 
+/// The shot was not taken because Focus's boost could not be turned off for it.
+private struct FocusShotError: LocalizedError {
+    let reason: String
+    var errorDescription: String? { "Not taken: the lights are still in Focus boost and could not be turned back (\(reason))." }
+}
+
 /// A shutter press whose photo has not been delivered yet.
 private struct PendingShot {
     let id = UUID()
@@ -50,6 +56,11 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     @Published var unsavedCount = 0
     /// Begin or End stack was pressed and its marker has not been written yet (it waits for unsaved photos).
     @Published var stackMarkerWaiting = false
+    /// Focus: the Adaptalux window has the lighting pods in boost, for a brighter view while focusing.
+    /// Each shot ends it before the half-press and starts it again after the capture signal.
+    @Published var focusOn = false
+    /// A Focus request is on its way to the Adaptalux window.
+    @Published var focusBusy = false
     /// Photos whose delivery failed and waits for a retry (e.g. the destination share was not mounted).
     @Published var failedCount = 0
     @Published var lastMessage = "" {
@@ -153,6 +164,12 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     // Connect/disconnect and shutter work runs on serial queues, never on an SDK callback thread.
     private let ctl = DispatchQueue(label: "camera.control")
     private let shutterQueue = DispatchQueue(label: "camera.shutter")
+    private let focusLink = FocusLink()
+    private let focusQueue = DispatchQueue(label: "focus.link")
+    /// Focus is on as far as the user is concerned, but a shot has turned the boost off until its capture signal.
+    /// Read on the shutter queue, so it is locked.
+    private let focusSuspended = Locked(false)
+    private let focusWanted = Locked(false)  // mirrors focusOn for the shutter queue
     /// The camera's properties at the last `logPropertyChanges` (shutterQueue only).
     private var propertySnapshot: [UInt32: UInt64] = [:]
     /// Capture signals received, to tell whether one arrived after a given press.
@@ -286,6 +303,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     func shutdown() {
         Log.note("quitting")
         wantConnected = false
+        focusLink.close()  // the Adaptalux window ends Focus when the link drops
         if magnifierRatio != 0 { magQueue.sync { try? self.bridge.setMagnifierRatio(0, x: 320, y: 240) } }
         ctl.sync { self.bridge.disconnect(); self.bridge.releaseSDK() }
         printSummary()
@@ -553,6 +571,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         let tap = tapHalfPressBeforeShot
         shutterQueue.async {
             do {
+                try self.suspendFocusForShot()
                 self.logPropertyChanges("before half-press")
                 if tap && !alreadyHeld {
                     try self.bridge.setHalfPress(true)
@@ -605,6 +624,72 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
                     self.remove(shot.id)
                     self.errorMessage = error.localizedDescription
                 }
+            }
+        }
+    }
+
+    // MARK: Focus (Adaptalux lighting boost)
+
+    /// The Focus button: asks the Adaptalux window to boost the pods, or to undo that.
+    func toggleFocus() {
+        guard !focusBusy, !awaitingCapture else { return }  // never change the lighting during an exposure
+        let want = !focusOn
+        if !want && focusSuspended.exchange(false) {  // a shot already has the boost off
+            setFocus(false)
+            return
+        }
+        focusBusy = true
+        focusQueue.async {
+            let result = Result { try self.focusLink.request(focus: want) }
+            DispatchQueue.main.async {
+                self.focusBusy = false
+                self.showFocusResult(result, wanted: want)
+            }
+        }
+    }
+
+    private func setFocus(_ on: Bool) {
+        focusOn = on
+        focusWanted.value = on
+    }
+
+    private func showFocusResult(_ result: Result<FocusReply, Error>, wanted: Bool) {
+        switch result {
+        case .success(let reply):
+            setFocus(reply.focus)
+            if reply.ok { lastMessage = "Focus \(wanted ? "on" : "off"): \(reply.message)" }
+            else { errorMessage = "Focus: \(reply.message)" }
+        case .failure(let error):
+            if !wanted { setFocus(false) }  // the window ends Focus by itself when the link is gone
+            errorMessage = "\(error)"
+        }
+    }
+
+    /// Shutter queue, before the half-press: the exposure gets the user's own lighting, not Focus's boost.
+    /// Throws (and the shot is not taken) if the window cannot confirm the boost is off.
+    private func suspendFocusForShot() throws {
+        guard focusWanted.value, !focusSuspended.value else { return }
+        let reply: FocusReply
+        // On the Focus queue, behind any "back on" from the previous shot, so the two cannot cross.
+        do { reply = try focusQueue.sync { try focusLink.request(focus: false) } } catch {
+            throw FocusShotError(reason: "\(error)")
+        }
+        guard reply.ok else { throw FocusShotError(reason: reply.message) }
+        focusSuspended.value = true
+        Log.file.write("focus off for the shot: \(reply.message)")
+    }
+
+    /// Main thread, once no shot awaits its capture signal (the exposure is over, or the shot failed).
+    private func resumeFocusAfterShot() {
+        guard focusOn else { return }
+        focusQueue.async {
+            let result = Result { try self.focusLink.request(focus: true) }
+            DispatchQueue.main.async {
+                if case .success(let reply) = result { Log.file.write("focus back on after the shot: \(reply.message)") }
+                // A shot started meanwhile would have found Focus already off; the user sees any failure.
+                if case .success(let reply) = result, reply.ok { self.setFocus(reply.focus); return }
+                self.showFocusResult(result, wanted: true)
+                self.setFocus(false)
             }
         }
     }
@@ -688,6 +773,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     private func updatePendingState() {
         shotsInFlight = pending.count
         awaitingCapture = pending.contains { !$0.captured }
+        if !awaitingCapture && focusSuspended.exchange(false) { resumeFocusAfterShot() }
     }
 
     private func remove(_ id: UUID) {

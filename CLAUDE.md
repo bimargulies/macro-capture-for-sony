@@ -15,6 +15,14 @@ A macOS replacement for Sony's Imaging Edge, controlling the user's Sony A7R V (
   - 2026-11-27 attempts. Wired LAN: the camera never got an IP address (no DHCP lease, and a manual 192.168.0.240 did not show either). Wi-Fi: with PC Remote's connection method set to Wi-Fi Access Point, the SDK found the camera by IP (it opened ports 15740 and 64321, reported pairing Necessary and SSH off), but Connect failed with `Connect_FailRejected`, which the SDK docs call a pairing error. Never connected.
   - Pairing, per the SDK's environment_setup docs: on the camera, open Network > PC Remote Function > Pairing, then call Connect from the Mac while that screen is up, choose OK on the camera, then turn the camera off for about 10 seconds (it saves the pairing only at power-off). Untried: the next attempt should start here. Enumeration over the network can come back empty at first; retry it.
 
+- Focus button (2026-12-22): asks the Adaptalux lighting window (../adaptalux-control, `gui/focus.py`) over the Unix
+  socket `~/.config/adaptalux-control/control.sock` to put its pods into boost (`CaptureCore/FocusLink.swift`). Why: at
+  1/200 the live view shows travelling stripes from the LED arms; boost cures them (arms at 100 % without boost do not),
+  but the exposure must use the user's own lighting. So `shoot()` turns Focus off (and waits for the window to confirm,
+  else the shot is not taken) before the half-press, and turns it back on when no shot awaits its capture signal, which
+  comes after the exposure (and the NR dark frame). Both requests go through `focusQueue` so they cannot cross.
+  Hardware-verified 2026-12-22.
+
 See [PLAN.md](PLAN.md) for the plan, open items, and the full background and rationale.
 
 ## Commands

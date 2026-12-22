@@ -39,8 +39,9 @@ struct HalfPressButton: View {
     @ObservedObject var model: CameraModel
     @GestureState private var down = false
     var body: some View {
-        Text("Half-press (hold)")
-            .padding(.horizontal, 12).padding(.vertical, 6)
+        Text("½")
+            .font(.title2)
+            .padding(.horizontal, 10).padding(.vertical, 2)
             .background(model.halfPressed ? Color.accentColor : Color.secondary.opacity(0.25))
             .foregroundColor(model.halfPressed ? .white : .primary)
             .cornerRadius(6)
@@ -51,7 +52,7 @@ struct HalfPressButton: View {
                     .onChanged { _ in model.setHalfPress(true) }
                     .onEnded { _ in model.setHalfPress(false) }
             )
-            .help("Hold to focus and meter; the shutter button then fires immediately")
+            .help("Half-press: hold to focus and meter; the shutter button then fires immediately")
     }
 }
 
@@ -96,10 +97,22 @@ struct ControlsView: View {
 
             HStack(spacing: 12) {
                 HalfPressButton(model: model)
-                Button("Shutter") { model.shoot() }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!connected || model.awaitingCapture || model.editingDescription)
-                    .help("Full press (Return or ⌘↩). Presses half-way first if you are not already holding the half-press.")
+                // Focus sits under the shutter: the row beside them is full.
+                VStack(spacing: 4) {
+                    Button("Shutter") { model.shoot() }
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(!connected || model.awaitingCapture || model.editingDescription)
+                        .help("Full press (Return or ⌘↩). Presses half-way first if you are not already holding the half-press.")
+                    Toggle(isOn: Binding(get: { model.focusOn }, set: { _ in model.toggleFocus() })) {
+                        Text(model.focusBusy ? "Focus…" : "Focus")
+                    }
+                    .toggleStyle(.button)
+                    .tint(.orange)
+                    .disabled(model.focusBusy || model.awaitingCapture)
+                    .help("Puts the Adaptalux pods that are not in boost into boost, for a brighter view while focusing. "
+                        + "Each shot turns the boost off first and back on after the exposure. Needs the Adaptalux window running.")
+                }
+                .fixedSize()
                 Button { settings.rotation = (settings.rotation + 3) % 4 } label: { Image(systemName: "rotate.left") }
                     .keyboardShortcut("[", modifiers: .command)
                     .help("Rotate the viewfinder image counter-clockwise (⌘[). Display only.")
@@ -111,7 +124,7 @@ struct ControlsView: View {
                     .help("Show an orange 4×5 crop frame on the live view, and record it as each photo's crop. It turns with the rotation: "
                         + "landscape, or portrait when rotated a quarter turn. Option-drag the frame to move it; Option-double-click to centre it.")
                 if model.supportsMagnifier {
-                    Text("Magnifier").foregroundColor(.secondary)
+                    Text("Magnifier").foregroundColor(.secondary).fixedSize()
                     Picker("Magnifier", selection: Binding(get: { model.magnifierRatio },
                                                            set: { model.setMagnifier(ratio: $0) })) {
                         Text("Off").tag(UInt32(0))
@@ -147,14 +160,26 @@ struct ControlsView: View {
                     .help(model.stackMarkerWaiting
                           ? "The marker is written once every photo taken so far has been saved. If saving failed, this retries it."
                           : "Writes a black marker photo into the destination folder. Press again to close the stack.")
+                    .fixedSize()
                 if let count = model.stackCount {
                     // While a stack is open (or its closing marker waits), unsaved photos are still headed into it.
                     let inStack = model.stackOpen || model.stackMarkerWaiting
                     let photos = "\(count) photo" + (count == 1 ? "" : "s")
-                    let saving = inStack && model.unsavedCount > 0 ? " saved, \(model.unsavedCount) saving…" : ""
-                    Text(inStack ? photos + saving : "Last stack: \(photos)")
+                    let saving = inStack && model.unsavedCount > 0
+                    // Two short lines, so the row has room for everything else.
+                    VStack(alignment: .leading, spacing: 0) {
+                        if inStack {
+                            Text("Stack: " + (saving ? "\(count) saved" : photos))
+                            if saving { Text("\(model.unsavedCount) saving…") }
+                        } else {
+                            Text("Last stack:")
+                            Text(photos)
+                        }
+                    }
+                        .font(.callout)
                         .monospacedDigit()
                         .foregroundColor(inStack ? .green : .secondary)
+                        .fixedSize()
                         .help("Photos saved into the stack, between its opening and closing markers, and those still being saved.")
                 }
                 Spacer()
