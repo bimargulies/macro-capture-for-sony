@@ -45,6 +45,13 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     private var askedAboutLongExposureNR = false
     /// Photos delivered between the current (or last) stack's opening and closing markers; nil before the first stack.
     @Published var stackCount: Int?
+    /// Photos taken (or being copied) that have not reached their destination yet. While a stack is open, every one
+    /// of them will land in it: markers wait for them.
+    @Published var unsavedCount = 0
+    /// Begin or End stack was pressed and its marker has not been written yet (it waits for unsaved photos).
+    @Published var stackMarkerWaiting = false
+    /// Photos whose delivery failed and waits for a retry (e.g. the destination share was not mounted).
+    @Published var failedCount = 0
     @Published var lastMessage = "" {
         didSet { if !lastMessage.isEmpty && lastMessage != oldValue { Log.file.write("note: " + lastMessage) } }
     }
@@ -106,8 +113,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     private let pipeline: DeliveryPipeline
 
     // All of this is touched on the main thread only.
-    private var pending: [PendingShot] = []
-    private var failed: [(url: URL, context: ShotContext)] = []
+    private var pending: [PendingShot] = [] { didSet { refreshUnsaved() } }
+    private var failed: [(url: URL, context: ShotContext)] = [] { didSet { refreshUnsaved() } }
     private var lastCameraTime: NaiveTime?
     /// `forced` comes from the Stack menu: it repairs a stack the app no longer knows about, so it leaves `stackOpen` alone.
     private enum MarkerRequest: String { case opening, closing, forced }
@@ -115,7 +122,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     /// True from the opening marker's write to the closing marker's, the span the importer puts in the stack.
     private var countingStack = false
     /// Photos on this Mac still being copied to their destination.
-    private var deliveriesInFlight = 0
+    private var deliveriesInFlight = 0 { didSet { refreshUnsaved() } }
     /// True until the photos left in staging by a previous run have been delivered.
     private var recoveringStaged = false
     private let stagedStore = StagedRecovery(staging: AppFolders.staging)
@@ -672,6 +679,12 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         Log.file.write("props \(label): " + (text.isEmpty ? "no change" : text.joined(separator: " ")))
     }
 
+    private func refreshUnsaved() {
+        let count = pending.count + deliveriesInFlight + failed.count
+        if unsavedCount != count { unsavedCount = count }
+        if failedCount != failed.count { failedCount = failed.count }
+    }
+
     private func updatePendingState() {
         shotsInFlight = pending.count
         awaitingCapture = pending.contains { !$0.captured }
@@ -703,9 +716,16 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
             errorMessage = "Take one photo first: a marker is stamped just after the previous photo's own time, so it sorts correctly whatever the camera's clock says."
             return
         }
+        // One press at a time: a second press while the marker waits would make an empty stack.
+        // Pressed again then, it only retries failed deliveries, which the marker is waiting for.
+        guard !stackMarkerWaiting else {
+            retryFailed()
+            return
+        }
         markerQueue.append(stackOpen ? .closing : .opening)
         if !stackOpen { stackCount = 0 }
         stackOpen.toggle()
+        stackMarkerWaiting = true
         retryFailed()
         drainMarkers()
     }
@@ -754,12 +774,14 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
                         self.settings.stackOpen = false
                     case .forced: break
                     }
+                    if request != .forced { self.stackMarkerWaiting = false }
                     self.drainMarkers()
                 }
             } catch {
                 await MainActor.run {
                     if request != .forced { self.stackOpen = request == .closing }  // it did not happen
                     if request == .opening { self.stackCount = nil }
+                    if request != .forced { self.stackMarkerWaiting = false }
                     self.lastCameraTime = self.settings.lastCameraTime  // the time slot was not used
                     self.errorMessage = "\(error)"
                     self.drainMarkers()

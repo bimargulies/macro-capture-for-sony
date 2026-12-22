@@ -61,6 +61,15 @@ struct ControlsView: View {
 
     private var connected: Bool { model.state == .connected }
 
+    /// After a press, stackOpen has already flipped while the marker waits for unsaved photos.
+    private var stackButtonTitle: String {
+        if model.stackMarkerWaiting {
+            if model.failedCount > 0 { return "Retry saving" }
+            return model.stackOpen ? "Beginning stack…" : "Ending stack…"
+        }
+        return model.stackOpen ? "End stack" : "Begin stack"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
@@ -133,15 +142,20 @@ struct ControlsView: View {
                 Button("") { model.unmagnify() }
                     .keyboardShortcut(.escape, modifiers: [])
                     .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
-                Button(model.stackOpen ? "End stack" : "Begin stack") { model.toggleStack() }
-                    .disabled(!connected || settings.mode != .capture)
-                    .help("Writes a black marker photo into the destination folder. Press again to close the stack.")
+                Button(stackButtonTitle) { model.toggleStack() }
+                    .disabled(!connected || settings.mode != .capture || (model.stackMarkerWaiting && model.failedCount == 0))
+                    .help(model.stackMarkerWaiting
+                          ? "The marker is written once every photo taken so far has been saved. If saving failed, this retries it."
+                          : "Writes a black marker photo into the destination folder. Press again to close the stack.")
                 if let count = model.stackCount {
+                    // While a stack is open (or its closing marker waits), unsaved photos are still headed into it.
+                    let inStack = model.stackOpen || model.stackMarkerWaiting
                     let photos = "\(count) photo" + (count == 1 ? "" : "s")
-                    Text(model.stackOpen ? photos : "Last stack: \(photos)")
+                    let saving = inStack && model.unsavedCount > 0 ? " saved, \(model.unsavedCount) saving…" : ""
+                    Text(inStack ? photos + saving : "Last stack: \(photos)")
                         .monospacedDigit()
-                        .foregroundColor(model.stackOpen ? .green : .secondary)
-                        .help("Photos delivered into the stack, between its opening and closing markers.")
+                        .foregroundColor(inStack ? .green : .secondary)
+                        .help("Photos saved into the stack, between its opening and closing markers, and those still being saved.")
                 }
                 Spacer()
             }
