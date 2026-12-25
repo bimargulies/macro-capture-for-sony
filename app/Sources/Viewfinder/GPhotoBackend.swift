@@ -34,6 +34,7 @@ final class GPhotoBackend: CameraBackend {
     var modelName: String? { modelBox.value }
     var transferNote: String? { nil }  // both of the camera's capture targets (memory, memory + card) reach the Mac
     var supportsMagnifier: Bool { false }
+    var supportsLiveViewDisplayEffect: Bool { false }
 
     /// In the app bundle, libgphoto2 must load its camera and port drivers from the bundle, not from Homebrew.
     private static let environment: Void = {
@@ -450,6 +451,13 @@ final class GPhotoBackend: CameraBackend {
     func currentMagnifierRatio() -> Int32 { -1 }
     func setMagnifierRatio(_ ratio: UInt32, x: Int32, y: Int32) throws {
         if ratio != 0 { throw GPhotoError("The focus magnifier is not available with this camera.") }
+    }
+
+    // MARK: Live View Display Effect (not supported)
+
+    func currentLiveViewDisplayEffectOn() -> Int { -1 }
+    func setLiveViewDisplayEffectOn(_ on: Bool) throws {
+        throw GPhotoError("The Live View Display Effect is not available with this camera.")
     }
 
     // MARK: Helpers

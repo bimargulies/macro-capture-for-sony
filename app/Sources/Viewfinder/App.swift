@@ -110,7 +110,8 @@ struct ControlsView: View {
                     .tint(.orange)
                     .disabled(model.focusBusy || model.awaitingCapture)
                     .help("Puts the Adaptalux pods that are not in boost into boost, for a brighter view while focusing. "
-                        + "Each shot turns the boost off first and back on after the exposure. Needs the Adaptalux window running.")
+                        + "Each shot turns the boost off first and back on after the exposure. Needs the Adaptalux window running. "
+                        + "With the setting in Settings, Focus also turns the live view's reflection of the exposure settings off.")
                 }
                 .fixedSize()
                 Button { settings.rotation = (settings.rotation + 3) % 4 } label: { Image(systemName: "rotate.left") }
@@ -375,6 +376,16 @@ struct SettingsView: View {
             }
             Section("Tools") {
                 LabeledContent("ExifTool", value: model.exifToolAvailable ? "found" : "not found")
+            }
+            Section("Focus") {
+                Toggle("Focus brightens the live view", isOn: $settings.focusButtonBrightensLiveView)
+                    .onChange(of: settings.focusButtonBrightensLiveView) { _ in model.syncFocusLiveViewEffect() }
+                    .disabled(!model.supportsLiveViewDisplayEffect)
+                Text("With Focus on, the live view stops reflecting the exposure settings (Setting Effect OFF) — a brighter preview for low-light focusing. Restored when Focus goes off.")
+                    .font(.caption).foregroundColor(.secondary)
+                if !model.supportsLiveViewDisplayEffect {
+                    Text("Not available with this camera.").font(.caption).foregroundColor(.orange)
+                }
             }
             Section("Diagnostics") {
                 HStack {

@@ -11,6 +11,12 @@ protocol CameraBackend: AnyObject {
     var transferNote: String? { get }
     /// False when the focus magnifier cannot be driven at all (so there is no point waiting for its ratios).
     var supportsMagnifier: Bool { get }
+    /// False when the Live View Display Effect cannot be driven at all (e.g. libgphoto2).
+    var supportsLiveViewDisplayEffect: Bool { get }
+    /// 1 = ON, 0 = OFF, -1 = could not be read.
+    func currentLiveViewDisplayEffectOn() -> Int
+    /// `on` true = the live view reflects the shooting settings; false = a bright preview.
+    func setLiveViewDisplayEffectOn(_ on: Bool) throws
 
     /// Blocking: finds the camera, connects and starts live view. Call from a background queue.
     func connect() throws
@@ -64,6 +70,9 @@ final class SonySDKBackend: NSObject, CameraBackend, CameraBridgeDelegate {
     var modelName: String? { bridge.modelName }
     var transferNote: String? { bridge.transferNote }
     var supportsMagnifier: Bool { true }
+    var supportsLiveViewDisplayEffect: Bool { true }
+    func currentLiveViewDisplayEffectOn() -> Int { Int(bridge.liveViewDisplayEffectOn()) }
+    func setLiveViewDisplayEffectOn(_ on: Bool) throws { try bridge.setLiveViewDisplayEffectOn(on) }
 
     func connect() throws { try bridge.connect() }
     func disconnect() { bridge.disconnect() }
@@ -126,6 +135,9 @@ final class AutoCameraBackend: CameraBackend, CameraBackendDelegate {
     var modelName: String? { active.modelName }
     var transferNote: String? { active.transferNote }
     var supportsMagnifier: Bool { active.supportsMagnifier }
+    var supportsLiveViewDisplayEffect: Bool { active.supportsLiveViewDisplayEffect }
+    func currentLiveViewDisplayEffectOn() -> Int { active.currentLiveViewDisplayEffectOn() }
+    func setLiveViewDisplayEffectOn(_ on: Bool) throws { try active.setLiveViewDisplayEffectOn(on) }
 
     func connect() throws {
         let products = Self.sonyUSBProducts()

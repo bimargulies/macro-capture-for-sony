@@ -107,6 +107,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     /// False for a camera whose focus magnifier cannot be driven (the A7 III through libgphoto2). The live view
     /// then offers an on-screen zoom instead.
     @Published private(set) var supportsMagnifier = true
+    /// False for a camera whose Live View Display Effect cannot be driven (e.g. libgphoto2).
+    @Published private(set) var supportsLiveViewDisplayEffect = true
     /// On-screen zoom of the live view (1 = fitted), for cameras without a magnifier.
     @Published private(set) var viewZoom: CGFloat = 1
     /// Ratio used when a click turns the magnifier on; the last one chosen.
@@ -170,6 +172,8 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     /// Read on the shutter queue, so it is locked.
     private let focusSuspended = Locked(false)
     private let focusWanted = Locked(false)  // mirrors focusOn for the shutter queue
+    /// Whether this app turned the Live View Display Effect off for Focus (so only that gets restored).
+    private let focusEffectOff = Locked(false)
     /// The camera's properties at the last `logPropertyChanges` (shutterQueue only).
     private var propertySnapshot: [UInt32: UInt64] = [:]
     /// Capture signals received, to tell whether one arrived after a given press.
@@ -304,6 +308,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         Log.note("quitting")
         wantConnected = false
         focusLink.close()  // the Adaptalux window ends Focus when the link drops
+        if focusEffectOff.value { exposureQueue.sync { try? self.bridge.setLiveViewDisplayEffectOn(true) } }
         if magnifierRatio != 0 { magQueue.sync { try? self.bridge.setMagnifierRatio(0, x: 320, y: 240) } }
         ctl.sync { self.bridge.disconnect(); self.bridge.releaseSDK() }
         printSummary()
@@ -651,6 +656,41 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
     private func setFocus(_ on: Bool) {
         focusOn = on
         focusWanted.value = on
+        syncFocusLiveViewEffect()
+    }
+
+    /// With the setting on, Focus also turns the live view's reflection of the exposure settings off — a brighter
+    /// preview for low-light focusing — and back on when Focus is off. Only what this app turned off gets
+    /// restored: a setting the user made in the camera stays as it was. Re-runnable; safe from any thread.
+    func syncFocusLiveViewEffect() {
+        exposureQueue.async {
+            let wantOff = self.settings.focusButtonBrightensLiveView && self.bridge.supportsLiveViewDisplayEffect
+                && self.connectedBox.value && self.focusWanted.value && !self.focusSuspended.value
+            let current = self.bridge.currentLiveViewDisplayEffectOn()
+            if wantOff {
+                guard !self.focusEffectOff.value, current == 1 else { return }
+                do {
+                    try self.bridge.setLiveViewDisplayEffectOn(false)
+                    self.focusEffectOff.value = true
+                } catch {
+                    DispatchQueue.main.async { self.lastMessage = "Live View Display Effect: \(error.localizedDescription)" }
+                }
+            } else {
+                guard self.focusEffectOff.value else { return }
+                guard current == 0 else {
+                    // The camera no longer reports it off; nothing of ours to restore.
+                    if current != -1 { self.focusEffectOff.value = false }
+                    return
+                }
+                do {
+                    try self.bridge.setLiveViewDisplayEffectOn(true)
+                    self.focusEffectOff.value = false
+                } catch {
+                    // Leave the flag set so the next sync retries the restore.
+                    DispatchQueue.main.async { self.lastMessage = "Live View Display Effect: \(error.localizedDescription)" }
+                }
+            }
+        }
     }
 
     private func showFocusResult(_ result: Result<FocusReply, Error>, wanted: Bool) {
@@ -677,6 +717,7 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
         guard reply.ok else { throw FocusShotError(reason: reply.message) }
         focusSuspended.value = true
         Log.file.write("focus off for the shot: \(reply.message)")
+        syncFocusLiveViewEffect()
     }
 
     /// Main thread, once no shot awaits its capture signal (the exposure is over, or the shot failed).
@@ -890,9 +931,12 @@ final class CameraModel: NSObject, ObservableObject, CameraBackendDelegate {
             ctl.async { try? bridge.setSaveFolder(AppFolders.staging.path) }  // reapply after an SDK reconnect
             refreshMagnifier()
             let magnifier = bridge.supportsMagnifier
+            let liveViewEffect = bridge.supportsLiveViewDisplayEffect
             DispatchQueue.main.async {
                 self.supportsMagnifier = magnifier
                 self.frameView.magnifierAvailable = magnifier
+                self.supportsLiveViewDisplayEffect = liveViewEffect
+                self.syncFocusLiveViewEffect()
             }
             if let note = bridge.transferNote { DispatchQueue.main.async { self.lastMessage = note } }
             checkLongExposureNR()

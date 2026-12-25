@@ -752,6 +752,45 @@ const unsigned CameraBridgeEnableFlagKey = 0x10000000;
     return problem == nil;
 }
 
+- (int)liveViewDisplayEffectOn {
+    std::shared_lock<std::shared_mutex> lock(_devLock);
+    if (!_dev || !_connected) {
+        return -1;
+    }
+    SCRSDK::CrDeviceProperty p;
+    if (![self getProperty:SCRSDK::CrDeviceProperty_LiveViewDisplayEffect into:p]) {
+        return -1;
+    }
+    uint64_t v = p.GetCurrentValue();
+    if (v == SCRSDK::CrLiveViewDisplayEffect_ON) {
+        return 1;
+    }
+    if (v == SCRSDK::CrLiveViewDisplayEffect_OFF) {
+        return 0;
+    }
+    return -1;
+}
+
+- (BOOL)setLiveViewDisplayEffectOn:(BOOL)on error:(NSError **)outError {
+    std::shared_lock<std::shared_mutex> lock(_devLock);
+    NSString *problem = nil;
+    if (!_dev || !_connected) {
+        problem = @"Camera not connected";
+    } else {
+        SCRSDK::CrError e = [self setProperty:SCRSDK::CrDeviceProperty_LiveViewDisplayEffect
+                                        value:on ? SCRSDK::CrLiveViewDisplayEffect_ON
+                                                 : SCRSDK::CrLiveViewDisplayEffect_OFF];
+        if (e) {
+            problem = [NSString stringWithFormat:@"Live View Display Effect change failed (0x%x)", e];
+            WallLog("%s", problem.UTF8String);
+        }
+    }
+    if (problem && outError) {
+        *outError = MakeError(problem);
+    }
+    return problem == nil;
+}
+
 - (int)currentMagnifierRatio {
     std::shared_lock<std::shared_mutex> lock(_devLock);
     if (!_dev || !_connected) {

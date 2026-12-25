@@ -99,6 +99,13 @@ typedef NS_ENUM(NSInteger, CameraBridgeState) {
 /// Sets the color temperature. The camera accepts it only in Color Temp mode.
 - (BOOL)setColorTemperature:(uint16_t)kelvin error:(NSError *_Nullable *_Nullable)error;
 
+/// The Live View Display Effect (1 = ON, 0 = OFF), or -1 if it could not be read.
+- (int)liveViewDisplayEffectOn;
+
+/// Sets the Live View Display Effect: YES = Setting Effect ON (the live view reflects the shooting
+/// settings), NO = Setting Effect OFF (a bright preview, for low-light focusing).
+- (BOOL)setLiveViewDisplayEffectOn:(BOOL)on error:(NSError *_Nullable *_Nullable)error;
+
 /// The magnifier ratio the camera is using right now (0 = off), or -1 if it could not be read.
 - (int)currentMagnifierRatio;
 

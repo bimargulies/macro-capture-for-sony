@@ -27,6 +27,10 @@ final class AppSettings: ObservableObject {
     /// the numbers are always measured, so turning it on needs no restart.
     @Published var showLiveViewStats: Bool { didSet { defaults.set(showLiveViewStats, forKey: "showLiveViewStats") } }
 
+    /// Focus also turns the live view's reflection of the exposure settings off — a brighter preview
+    /// for low-light focusing. Remembered.
+    @Published var focusButtonBrightensLiveView: Bool { didSet { defaults.set(focusButtonBrightensLiveView, forKey: "focusButtonBrightensLiveView") } }
+
     /// `defaults` is replaced by a throwaway suite in `--autotest` runs so real preferences are untouched.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -35,6 +39,7 @@ final class AppSettings: ObservableObject {
         photoDescription = defaults.string(forKey: "photoDescription") ?? ""
         rotation = ((defaults.integer(forKey: "rotation") % 4) + 4) % 4
         showLiveViewStats = defaults.bool(forKey: "showLiveViewStats")
+        focusButtonBrightensLiveView = defaults.bool(forKey: "focusButtonBrightensLiveView")
         showCropGuide = defaults.bool(forKey: "showCropGuide")
         cropPosition = CropPosition(x: defaults.object(forKey: "cropPositionX") as? Double ?? 0.5,
                                     y: defaults.object(forKey: "cropPositionY") as? Double ?? 0.5)
